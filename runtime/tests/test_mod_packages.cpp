@@ -873,6 +873,30 @@ int main() {
                    "format_version = 2\n[[feature]]\npackage_id = \"core.mod\"\nid = \"core\"\nenabled = false\n"
                    "[[feature]]\npackage_id = \"other.mod\"\nid = \"needs\"\nenabled = true\n");
         check(packs_of(plan(a)) != nullptr, "a requirement re-enables it over a stale off");
+        /* The requiring feature has an edition that needs the conflicting one
+         * (the roster, roster-15 and 1.5): with both ticked the edition runs
+         * and the core, left at its default, still gives way. (With a stale
+         * explicit off the requirement is derived before the edition swap and
+         * the core runs beside the conflicting feature, unrefused: content
+         * system decision, port INTERNALS 3.6.) A package that gave way is
+         * left out of the fingerprint. */
+        write_text(a / "installed/other.mod/1.0.0/manifest.toml", other +
+                   "[[feature]]\nid = \"needs-big\"\nname = \"Needs (big)\"\nhidden = true\n"
+                   "edition_of = \"other.mod/needs\"\n"
+                   "[[constraint]]\nfeature = \"needs-big\"\nkind = \"requires_feature\"\nrequires_feature = \"big\"\n");
+        write_text(a / "state.toml",
+                   "format_version = 2\n[[feature]]\npackage_id = \"other.mod\"\nid = \"needs\"\nenabled = true\n"
+                   "[[feature]]\npackage_id = \"other.mod\"\nid = \"big\"\nenabled = true\n");
+        const ModResolution edition = plan(a);
+        check(edition.ok && !packs_of(edition), "an edition replacing the requirer lets the core give way");
+        write_text(a / "state.toml",
+                   "format_version = 2\n[[feature]]\npackage_id = \"other.mod\"\nid = \"big\"\nenabled = true\n");
+        const ModResolution gave_way = plan(a);
+        fs::rename(a / "installed/core.mod", a / "core.mod.away", ec);
+        const ModResolution absent = plan(a);
+        check(gave_way.ok && absent.ok && absent.fingerprint == gave_way.fingerprint,
+              "a package that gave way leaves the fingerprint as if it were absent");
+        fs::rename(a / "core.mod.away", a / "installed/core.mod", ec);
         /* Format gate and kind gate. */
         write_text(a / "installed/core.mod/1.0.0/manifest.toml",
                    "format_version = 13" + core.substr(core.find('\n')) + "identity = \"contents\"\n");
