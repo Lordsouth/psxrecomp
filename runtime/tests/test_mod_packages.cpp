@@ -844,6 +844,20 @@ int main() {
         fs::rename(a / "packs/p/pack.toml", a / "packs/p/pack2.toml", ec);
         const std::string renamed = plan(a).fingerprint;
         check(renamed != one.fingerprint && renamed != changed, "a rename must change the fingerprint");
+#ifdef _WIN32
+        /* A file name holding a lone UTF-16 surrogate (NTFS allows it) used to
+         * throw out of the hash ("locale not supported"); it is hashed now. */
+        {
+            const fs::path odd = a / "packs/p" / std::wstring(L"odd\xD800.txt");
+            std::ofstream(odd, std::ios::binary) << "x";
+            const ModResolution with_odd = plan(a);
+            check(fs::exists(odd, ec) && with_odd.ok && with_odd.fingerprint != renamed,
+                  "a file name with a lone surrogate is hashed, not thrown on");
+            check(plan(a).fingerprint == with_odd.fingerprint, "the odd name hashes the same every time");
+            fs::remove(odd, ec);
+            check(plan(a).fingerprint == renamed, "removing it gives the fingerprint back");
+        }
+#endif
         /* Without identity = "contents" the path still enters, as before. */
         for (const fs::path& r : {a, b})
             write_text(r / "installed/core.mod/1.0.0/manifest.toml", core);

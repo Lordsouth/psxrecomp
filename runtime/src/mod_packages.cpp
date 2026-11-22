@@ -950,28 +950,65 @@ fs::path effective_resource_path(const ModPackage& package,
     return generated_default;
 }
 
+/* A path as UTF-8 that never throws. generic_u8string() throws on Windows for
+ * a name holding a lone UTF-16 surrogate, which NTFS allows; such a unit is
+ * written as the text \uXXXX instead (a Windows name cannot hold a backslash,
+ * so this never matches a real name). Elsewhere names are bytes and pass
+ * through. */
+static std::string path_u8_lossless(const fs::path& p) {
+#ifdef _WIN32
+    const std::wstring w = p.generic_wstring();
+    std::string o;
+    for (size_t i = 0; i < w.size(); ++i) {
+        uint32_t c = (uint32_t)w[i];
+        if (c >= 0xD800 && c < 0xDC00 && i + 1 < w.size() && w[i + 1] >= 0xDC00 && w[i + 1] < 0xE000) {
+            c = 0x10000 + ((c - 0xD800) << 10) + ((uint32_t)w[++i] - 0xDC00);
+        } else if (c >= 0xD800 && c < 0xE000) {
+            char unit[8];
+            std::snprintf(unit, sizeof unit, "\\u%04X", (unsigned)c);
+            o += unit;
+            continue;
+        }
+        if (c < 0x80) {
+            o += (char)c;
+        } else if (c < 0x800) {
+            o += (char)(0xC0 | (c >> 6)), o += (char)(0x80 | (c & 0x3F));
+        } else if (c < 0x10000) {
+            o += (char)(0xE0 | (c >> 12)), o += (char)(0x80 | ((c >> 6) & 0x3F)), o += (char)(0x80 | (c & 0x3F));
+        } else {
+            o += (char)(0xF0 | (c >> 18)), o += (char)(0x80 | ((c >> 12) & 0x3F));
+            o += (char)(0x80 | ((c >> 6) & 0x3F)), o += (char)(0x80 | (c & 0x3F));
+        }
+    }
+    return o;
+#else
+    return p.generic_string();
+#endif
+}
+
 /* identity = "contents": SHA-256 over the folder's regular files in sorted
  * relative-path order, each as "<path>\0<size>\n<bytes>", so the hash names
- * what is there, not where it is. A missing folder hashes as an empty one. */
+ * what is there, not where it is. A missing folder hashes as an empty one.
+ * Paths go through path_u8_lossless, so an odd file name is hashed under that
+ * name, never thrown on (the port's content loader walks the same way). */
 static bool folder_content_sha256(const fs::path& root, std::string& out, std::string& error) {
     psx_sha256_ctx ctx;
     psx_sha256_init(&ctx);
     std::error_code ec;
     if (fs::exists(root, ec)) {
-        if (!fs::is_directory(root, ec)) { error = "not a folder: " + root.u8string(); return false; }
+        if (!fs::is_directory(root, ec)) { error = "not a folder: " + path_u8_lossless(root); return false; }
         std::vector<std::pair<std::string, fs::path>> files;
         for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
             if (!it->is_regular_file(ec)) continue;
-            const auto rel = it->path().lexically_relative(root).generic_u8string();
-            files.emplace_back(std::string(rel.begin(), rel.end()), it->path());
+            files.emplace_back(path_u8_lossless(it->path().lexically_relative(root)), it->path());
         }
-        if (ec) { error = "cannot list " + root.u8string() + ": " + ec.message(); return false; }
+        if (ec) { error = "cannot list " + path_u8_lossless(root) + ": " + ec.message(); return false; }
         std::sort(files.begin(), files.end());
         std::vector<char> buffer(1 << 16);
         for (const auto& [rel, path] : files) {
             std::ifstream in(path, std::ios::binary);
             const uint64_t size = fs::file_size(path, ec);
-            if (!in || ec) { error = "cannot read " + path.u8string(); return false; }
+            if (!in || ec) { error = "cannot read " + path_u8_lossless(path); return false; }
             const std::string head = rel + '\0' + std::to_string(size) + '\n';
             psx_sha256_update(&ctx, (const uint8_t*)head.data(), head.size());
             uint64_t left = size;
@@ -979,7 +1016,7 @@ static bool folder_content_sha256(const fs::path& root, std::string& out, std::s
                 psx_sha256_update(&ctx, (const uint8_t*)buffer.data(), (size_t)in.gcount());
                 left -= (uint64_t)in.gcount();
             }
-            if (left) { error = "cannot read " + path.u8string(); return false; }
+            if (left) { error = "cannot read " + path_u8_lossless(path); return false; }
         }
     }
     uint8_t digest[32];
