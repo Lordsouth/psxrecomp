@@ -873,13 +873,10 @@ int main() {
                    "format_version = 2\n[[feature]]\npackage_id = \"core.mod\"\nid = \"core\"\nenabled = false\n"
                    "[[feature]]\npackage_id = \"other.mod\"\nid = \"needs\"\nenabled = true\n");
         check(packs_of(plan(a)) != nullptr, "a requirement re-enables it over a stale off");
-        /* The requiring feature has an edition that needs the conflicting one
-         * (the roster, roster-15 and 1.5): with both ticked the edition runs
-         * and the core, left at its default, still gives way. (With a stale
-         * explicit off the requirement is derived before the edition swap and
-         * the core runs beside the conflicting feature, unrefused: content
-         * system decision, port INTERNALS 3.6.) A package that gave way is
-         * left out of the fingerprint. */
+        /* The requiring feature has an edition that needs the conflicting
+         * feature: with both ticked the edition runs and the default-on
+         * feature, left at its default, still gives way. A package that gave
+         * way is left out of the fingerprint. */
         write_text(a / "installed/other.mod/1.0.0/manifest.toml", other +
                    "[[feature]]\nid = \"needs-big\"\nname = \"Needs (big)\"\nhidden = true\n"
                    "edition_of = \"other.mod/needs\"\n"
@@ -889,6 +886,35 @@ int main() {
                    "[[feature]]\npackage_id = \"other.mod\"\nid = \"big\"\nenabled = true\n");
         const ModResolution edition = plan(a);
         check(edition.ok && !packs_of(edition), "an edition replacing the requirer lets the core give way");
+        /* PINNED, KNOWN HOLE: the same with a stale explicit off. Requirements
+         * are derived before editions swap in, so the replaced feature's
+         * requirement selects the default-on feature, which then no longer
+         * gives way; the conflict check compares player selections only, so
+         * it runs beside the feature it conflicts with and the plan is ok. A
+         * resolver fix (edition-aware derivation, or conflicts checked on the
+         * effective selection) must flip this check on purpose. */
+        write_text(a / "state.toml",
+                   "format_version = 2\n[[feature]]\npackage_id = \"other.mod\"\nid = \"needs\"\nenabled = true\n"
+                   "[[feature]]\npackage_id = \"other.mod\"\nid = \"big\"\nenabled = true\n"
+                   "[[feature]]\npackage_id = \"core.mod\"\nid = \"core\"\nenabled = false\n");
+        const ModResolution hole = plan(a);
+        const bool hole_core_implicit = std::any_of(hole.implicit_features.begin(), hole.implicit_features.end(),
+            [](const ModResolution::ImplicitFeature& f) { return f.package_id == "core.mod" && f.feature_id == "core"; });
+        check(hole.ok && packs_of(hole) != nullptr && hole_core_implicit,
+              "known hole (pinned): stale off + requirement replaced by its edition runs the feature beside its conflict");
+        /* A requires_feature [[constraint]] cannot name another package's
+         * feature, so it is no substitute for the cross-package requirement. */
+        write_text(a / "installed/other.mod/1.0.0/manifest.toml", other +
+                   "[[constraint]]\nfeature = \"needs\"\nkind = \"requires_feature\"\nrequires_feature = \"core\"\n");
+        {
+            ModPackageManager m(a);
+            std::string e;
+            m.scan(&e);
+            const bool rejected = std::any_of(m.scan_errors().begin(), m.scan_errors().end(),
+                [](const std::string& msg) { return msg.find("unknown feature") != std::string::npos; });
+            check(rejected, "a requires_feature constraint naming another package's feature is rejected");
+        }
+        write_text(a / "installed/other.mod/1.0.0/manifest.toml", other);
         write_text(a / "state.toml",
                    "format_version = 2\n[[feature]]\npackage_id = \"other.mod\"\nid = \"big\"\nenabled = true\n");
         const ModResolution gave_way = plan(a);
