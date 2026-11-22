@@ -794,6 +794,98 @@ int main() {
     }
     fs::remove_all(root / "installed/default-resource.mod", ec);
     {
+        /* Format 14: a hidden default-on feature owns a folder beside the
+         * executable (default_root = "mods") whose CONTENTS, not path, enter
+         * the plan fingerprint (identity = "contents"). */
+        const std::string core =
+            "format_version = 14\nid = \"core.mod\"\nversion = \"1.0.0\"\nname = \"Core\"\n"
+            "resolver = \"declarative\"\n[[target]]\ngame_id = \"SLUS-TEST\"\n"
+            "[[feature]]\nid = \"core\"\nname = \"Core\"\ndefault_enabled = true\nhidden = true\n"
+            "[[resource]]\nfeature = \"core\"\nid = \"packs\"\nlabel = \"Packs\"\n"
+            "format = \"directory\"\ndefault = \"packs\"\ndefault_root = \"mods\"\n";
+        const std::string other =
+            "format_version = 14\nid = \"other.mod\"\nversion = \"1.0.0\"\nname = \"Other\"\n"
+            "resolver = \"declarative\"\n[[target]]\ngame_id = \"SLUS-TEST\"\n"
+            "[[feature]]\nid = \"big\"\nname = \"Big\"\nconflicts = [\"core.mod/core\"]\n"
+            "[[feature]]\nid = \"needs\"\nname = \"Needs\"\n"
+            "[[requirement]]\nfeature = \"needs\"\npackage = \"core.mod\"\nrequires_feature = \"core\"\n";
+        const fs::path a = root / "contents-a", b = root / "contents-b";
+        for (const fs::path& r : {a, b}) {
+            write_text(r / "installed/core.mod/1.0.0/manifest.toml", core + "identity = \"contents\"\n");
+            write_text(r / "installed/other.mod/1.0.0/manifest.toml", other);
+        }
+        const auto plan = [](const fs::path& r) {
+            ModPackageManager m(r);
+            std::string e;
+            m.scan(&e);
+            m.load_state(&e);
+            return m.resolve("SLUS-TEST");
+        };
+        const auto packs_of = [](const ModResolution& p) {
+            const auto it = std::find_if(p.resources.begin(), p.resources.end(),
+                [](const ModResolution::Resource& r) { return r.id == "packs"; });
+            return it == p.resources.end() ? nullptr : &*it;
+        };
+        const ModResolution missing = plan(a);
+        check(missing.ok && packs_of(missing) && packs_of(missing)->path == fs::absolute(a / "packs") &&
+                  packs_of(missing)->sha256 == sha256_hex({}),
+              "a mods-root default resolves while missing and hashes as empty");
+        fs::create_directories(a / "packs", ec);
+        check(plan(a).fingerprint == missing.fingerprint, "a missing and an empty folder must match");
+        write_text(a / "packs/p/pack.toml", "id = \"p\"\n");
+        write_text(b / "packs/p/pack.toml", "id = \"p\"\n");
+        const ModResolution one = plan(a);
+        check(one.ok && one.fingerprint != missing.fingerprint, "a pack must change the fingerprint");
+        check(plan(b).fingerprint == one.fingerprint,
+              "the same packs under another root must give the same fingerprint");
+        write_text(a / "packs/p/pack.toml", "id = \"q\"\n");
+        const std::string changed = plan(a).fingerprint;
+        check(changed != one.fingerprint, "one changed byte must change the fingerprint");
+        fs::rename(a / "packs/p/pack.toml", a / "packs/p/pack2.toml", ec);
+        const std::string renamed = plan(a).fingerprint;
+        check(renamed != one.fingerprint && renamed != changed, "a rename must change the fingerprint");
+        /* Without identity = "contents" the path still enters, as before. */
+        for (const fs::path& r : {a, b})
+            write_text(r / "installed/core.mod/1.0.0/manifest.toml", core);
+        check(plan(a).fingerprint != plan(b).fingerprint, "identity = \"path\" keeps the path in the fingerprint");
+        /* The hidden default-on feature: on with no state; gives way, unsaved,
+         * to a conflicting feature the player enabled; a stale explicit off
+         * turns it off; a [[requirement]] forces it on over that. */
+        {
+            ModPackageManager m(a);
+            std::string e;
+            check(m.scan(&e) && m.load_state(&e), e.c_str());
+            check(packs_of(m.resolve("SLUS-TEST")) != nullptr, "a hidden default-on feature is active");
+            check(m.set_feature_enabled("other.mod", "big", true, &e), e.c_str());
+            const ModResolution with_big = m.resolve("SLUS-TEST");
+            check(with_big.ok && !packs_of(with_big), "a default-on feature gives way to a conflict");
+            check(m.save_state(&e), e.c_str());
+            std::ifstream in(a / "state.toml");
+            const std::string saved((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            check(saved.find("\"core\"") == std::string::npos, "giving way writes nothing for it");
+            check(m.set_feature_enabled("other.mod", "big", false, &e), e.c_str());
+            check(packs_of(m.resolve("SLUS-TEST")) != nullptr, "it is back once the conflict is off");
+        }
+        write_text(a / "state.toml",
+                   "format_version = 2\n[[feature]]\npackage_id = \"core.mod\"\nid = \"core\"\nenabled = false\n");
+        check(!packs_of(plan(a)), "a stale explicit off turns it off");
+        write_text(a / "state.toml",
+                   "format_version = 2\n[[feature]]\npackage_id = \"core.mod\"\nid = \"core\"\nenabled = false\n"
+                   "[[feature]]\npackage_id = \"other.mod\"\nid = \"needs\"\nenabled = true\n");
+        check(packs_of(plan(a)) != nullptr, "a requirement re-enables it over a stale off");
+        /* Format gate and kind gate. */
+        write_text(a / "installed/core.mod/1.0.0/manifest.toml",
+                   "format_version = 13" + core.substr(core.find('\n')) + "identity = \"contents\"\n");
+        {
+            ModPackageManager m(a);
+            std::string e;
+            m.scan(&e);
+            check(!m.scan_errors().empty(), "default_root/identity need format 14");
+        }
+        fs::remove_all(a, ec);
+        fs::remove_all(b, ec);
+    }
+    {
         const fs::path unsafe_root = root / "unsafe-default";
         write_text(unsafe_root / "installed/unsafe.mod/1.0.0/manifest.toml",
                    "format_version = 5\n"

@@ -26,7 +26,7 @@ namespace PSXRecompV4 {
 namespace {
 
 constexpr uint32_t kMinFormatVersion = 1;
-constexpr uint32_t kMaxFormatVersion = 13;
+constexpr uint32_t kMaxFormatVersion = 14;
 constexpr uint64_t kMaxArchiveBytes = 256ull * 1024ull * 1024ull;
 constexpr uint32_t kMaxArchiveFiles = 4096;
 
@@ -800,6 +800,8 @@ std::string canonical_resolution(const std::vector<const ModPackage*>& ordered,
         if (resource.bytes)
             out << resource.format << ':' << resource.bytes->size() << ':'
                 << resource.sha256;
+        else if (resource.content_identity)
+            out << resource.format << ":contents:" << resource.sha256;
         else
             out << resource.path.u8string();
         out << '\n';
@@ -942,9 +944,51 @@ fs::path effective_resource_path(const ModPackage& package,
             return fs::u8path(resource->second);
     }
     const ModResource* declared = find_resource(package, feature_id, id);
-    if (declared && !declared->default_path.empty() && !package.root.empty())
+    if (declared && !declared->default_path.empty() && !package.root.empty() &&
+        !declared->default_in_mods_root)
         return package_default_path(package, *declared);
     return generated_default;
+}
+
+/* identity = "contents": SHA-256 over the folder's regular files in sorted
+ * relative-path order, each as "<path>\0<size>\n<bytes>", so the hash names
+ * what is there, not where it is. A missing folder hashes as an empty one. */
+static bool folder_content_sha256(const fs::path& root, std::string& out, std::string& error) {
+    psx_sha256_ctx ctx;
+    psx_sha256_init(&ctx);
+    std::error_code ec;
+    if (fs::exists(root, ec)) {
+        if (!fs::is_directory(root, ec)) { error = "not a folder: " + root.u8string(); return false; }
+        std::vector<std::pair<std::string, fs::path>> files;
+        for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+            if (!it->is_regular_file(ec)) continue;
+            const auto rel = it->path().lexically_relative(root).generic_u8string();
+            files.emplace_back(std::string(rel.begin(), rel.end()), it->path());
+        }
+        if (ec) { error = "cannot list " + root.u8string() + ": " + ec.message(); return false; }
+        std::sort(files.begin(), files.end());
+        std::vector<char> buffer(1 << 16);
+        for (const auto& [rel, path] : files) {
+            std::ifstream in(path, std::ios::binary);
+            const uint64_t size = fs::file_size(path, ec);
+            if (!in || ec) { error = "cannot read " + path.u8string(); return false; }
+            const std::string head = rel + '\0' + std::to_string(size) + '\n';
+            psx_sha256_update(&ctx, (const uint8_t*)head.data(), head.size());
+            uint64_t left = size;
+            while (left && in.read(buffer.data(), (std::streamsize)std::min<uint64_t>(left, buffer.size()))) {
+                psx_sha256_update(&ctx, (const uint8_t*)buffer.data(), (size_t)in.gcount());
+                left -= (uint64_t)in.gcount();
+            }
+            if (left) { error = "cannot read " + path.u8string(); return false; }
+        }
+    }
+    uint8_t digest[32];
+    psx_sha256_final(&ctx, digest);
+    std::ostringstream hex;
+    for (uint8_t byte : digest)
+        hex << std::hex << std::setw(2) << std::setfill('0') << (unsigned)byte;
+    out = hex.str();
+    return true;
 }
 
 bool prospective_feature_enabled(
@@ -2131,6 +2175,25 @@ bool ModPackageManager::read_manifest(const fs::path& path, ModPackage& out,
                       resource.format != "folder")))
                     throw std::runtime_error(
                         "resource default must be a safe package-relative file or folder");
+                if (v.contains("default_root") || v.contains("identity")) {
+                    if (out.format_version < 14)
+                        throw std::runtime_error(
+                            "resource default_root and identity require format_version 14");
+                    if (resource.format != "directory" && resource.format != "folder")
+                        throw std::runtime_error(
+                            "resource default_root and identity apply only to folders");
+                    const std::string root = toml::find_or<std::string>(v, "default_root", "package");
+                    const std::string identity = toml::find_or<std::string>(v, "identity", "path");
+                    if ((root != "package" && root != "mods") ||
+                        (identity != "path" && identity != "contents"))
+                        throw std::runtime_error(
+                            "resource default_root must be \"package\" or \"mods\", "
+                            "identity \"path\" or \"contents\"");
+                    resource.default_in_mods_root = root == "mods";
+                    resource.content_identity = identity == "contents";
+                    if (resource.default_in_mods_root && resource.default_path.empty())
+                        throw std::runtime_error("resource default_root requires default");
+                }
                 if ((resource.input_only || resource.hidden || !resource.shared_source.empty()) && out.format_version < 9)
                     throw std::runtime_error("source bindings require format_version 9");
                 if (!resource.shared_source.empty() && (!resource.input_only || !valid_id(resource.shared_source)))
@@ -3704,7 +3767,15 @@ fs::path ModPackageManager::generated_resource_default(
     const std::string& package_id, const std::string& feature_id,
     const std::string& resource_id) const {
     const auto found = generated_resource_defaults_.find({package_id, feature_id, resource_id});
-    return found == generated_resource_defaults_.end() ? fs::path() : found->second;
+    if (found != generated_resource_defaults_.end()) return found->second;
+    /* default_root = "mods": a folder beside the executable, used whether or
+     * not it exists yet (the plugin treats a missing folder as empty). */
+    const ModPackage* package = selected_package(package_id);
+    const ModResource* resource = package ? find_resource(*package, feature_id, resource_id) : nullptr;
+    if (!resource || !resource->default_in_mods_root || root_.empty()) return {};
+    std::error_code ec;
+    const fs::path path = fs::absolute(root_ / fs::u8path(resource->default_path), ec);
+    return ec ? fs::path() : path;
 }
 
 fs::path ModPackageManager::feature_resource_path(
@@ -4587,6 +4658,16 @@ ModResolution ModPackageManager::resolve(const std::string& game_id,
             resolved.format = resource.format;
             resolved.sha256 = resource.sha256;
             resolved.host_only = feature->host_only;
+            if (resource.content_identity) {
+                // ponytail: rehashed on every resolve; cache by tree mtimes if packs grow large.
+                std::string hash_error;
+                if (!folder_content_sha256(path, resolved.sha256, hash_error)) {
+                    result.errors.push_back(package->id + "/" + resource.feature_id +
+                                            ": " + resource.id + ": " + hash_error);
+                    continue;
+                }
+                resolved.content_identity = true;
+            }
             if (!resource.sha256.empty()) {
                 std::string media_error;
                 if (!load_resource(resource, resolved.bytes, media_error)) {

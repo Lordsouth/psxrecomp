@@ -283,6 +283,13 @@ struct ModResource {
     // Package-relative path used when the player has not selected one (for
     // example a pack folder the package ships). A selection always wins.
     std::string default_path;
+    // Format 14, folders only. default_root = "mods": default_path is
+    // relative to the mods root beside the executable, so a player-owned
+    // folder survives builds and updates. identity = "contents": the plan
+    // fingerprint and netplay verification use a hash of the folder's files,
+    // never its path (a missing folder hashes as an empty one).
+    bool default_in_mods_root = false;
+    bool content_identity = false;
 };
 
 struct ModDerivedDisc {
@@ -469,6 +476,8 @@ struct ModResolution {
         std::string format;
         std::string sha256;
         std::shared_ptr<const std::vector<uint8_t>> bytes;
+        /* identity = "contents": sha256 is the folder's content hash. */
+        bool content_identity = false;
         /* Owned by a host-only feature (ModFeature::host_only): it feeds only
          * that feature's host plugin (an HD texture pack folder, say), so it
          * stays out of the fingerprint and needs no verified identity. */

@@ -2781,7 +2781,7 @@ static bool netplay_resources_verified(const ModResolution& plan,
                                        std::string* error = nullptr) {
     for (const auto& resource : plan.resources) {
         if (resource.host_only) continue;
-        if (resource.bytes && resource.sha256.size() == 64) continue;
+        if ((resource.bytes || resource.content_identity) && resource.sha256.size() == 64) continue;
         if (error) *error = resource.package_id + "/" + resource.feature_id +
             ": netplay requires a verified size and SHA-256 for resource " +
             resource.id;

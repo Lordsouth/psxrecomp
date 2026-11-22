@@ -177,7 +177,7 @@ stale the moment either side gains a mod.
 
 ## Feature manifest
 
-Write new manifests at the current format version, which is **12**. Older
+Write new manifests at the current format version, which is **14**. Older
 versions stay readable so installed packages survive an update, and each
 section below notes the version a field first required.
 
@@ -1143,6 +1143,34 @@ or `shared_source`. At resolve time it counts only when it exists with the
 resource's kind (folder or file) and its real path, symlinks resolved, stays
 inside the package; otherwise the resource is unset (a required one blocks
 launch).
+
+Format 14 adds two fields for folders (`directory`/`folder` only):
+
+```toml
+[[resource]]
+feature = "core"
+id = "packs"
+label = "Content packs"
+format = "directory"
+default = "packs"
+default_root = "mods"      # <exe>/mods/packs, not inside the package
+identity = "contents"      # fingerprint the files, not the path
+```
+
+- `default_root = "mods"` resolves `default` against the mods root beside the
+  executable instead of the package, so a folder the player fills survives
+  builds and updates (`bundled/` is wiped by every build). It is used whether
+  or not the folder exists yet; the plugin treats a missing one as empty.
+- `identity = "contents"` replaces the resource's path in the plan fingerprint
+  with a SHA-256 of its regular files, in sorted relative-path order, each
+  hashed as `<path>\0<size>\n<bytes>`. A missing folder hashes as an empty
+  one. Two machines with the same files at different paths resolve the same
+  fingerprint, any changed byte or name changes it, and netplay accepts the
+  resource as verified (`netplay_resources_verified`) instead of refusing a
+  folder. The folder is rehashed on every resolve, and the plugin still reads
+  the live folder, not a snapshot.
+
+Without these fields a folder enters the fingerprint by its path, as before.
 
 
 Format 8 adds engine-verified donor media to the same picker and state format:

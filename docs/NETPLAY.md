@@ -60,7 +60,9 @@ Online rooms can publish a host-selected mod plan: package versions, enabled
 features/options and a portable plan fingerprint. Every peer resolves and
 verifies that plan locally before launch. External media is allowed only when
 the manifest declares its exact size and SHA-256 and resolution creates a
-verified immutable byte snapshot; path-only resources and folders are refused.
+verified immutable byte snapshot, or a folder declares `identity = "contents"`
+(MOD_PACKAGES.md, format 14) and its files' hash matches; other path-only
+resources and folders are refused.
 Paths and donor bytes are never exchanged. Local bindings may differ, but the
 verified content must match. The guest's offline selection is restored on return
 to the launcher and is not overwritten by the session. LAN / Direct IP retains
