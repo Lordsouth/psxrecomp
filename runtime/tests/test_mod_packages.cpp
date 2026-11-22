@@ -900,22 +900,38 @@ int main() {
                    "[[feature]]\npackage_id = \"other.mod\"\nid = \"big\"\nenabled = true\n");
         const ModResolution edition = plan(a);
         check(edition.ok && !packs_of(edition), "an edition replacing the requirer lets the core give way");
-        /* PINNED, KNOWN HOLE: the same with a stale explicit off. Requirements
-         * are derived before editions swap in, so the replaced feature's
-         * requirement selects the default-on feature, which then no longer
-         * gives way; the conflict check compares player selections only, so
-         * it runs beside the feature it conflicts with and the plan is ok. A
-         * resolver fix (edition-aware derivation, or conflicts checked on the
-         * effective selection) must flip this check on purpose. */
+        /* The same with a stale explicit off (once a known hole). Requirements
+         * and editions settle together, so the replaced feature's requirement
+         * is not derived: the default-on feature stays off and nothing runs
+         * beside the feature it conflicts with. */
+        const auto core_implicit = [](const ModResolution& r) {
+            return std::any_of(r.implicit_features.begin(), r.implicit_features.end(),
+                [](const ModResolution::ImplicitFeature& f) {
+                    return f.package_id == "core.mod" && f.feature_id == "core"; });
+        };
         write_text(a / "state.toml",
                    "format_version = 2\n[[feature]]\npackage_id = \"other.mod\"\nid = \"needs\"\nenabled = true\n"
                    "[[feature]]\npackage_id = \"other.mod\"\nid = \"big\"\nenabled = true\n"
                    "[[feature]]\npackage_id = \"core.mod\"\nid = \"core\"\nenabled = false\n");
-        const ModResolution hole = plan(a);
-        const bool hole_core_implicit = std::any_of(hole.implicit_features.begin(), hole.implicit_features.end(),
-            [](const ModResolution::ImplicitFeature& f) { return f.package_id == "core.mod" && f.feature_id == "core"; });
-        check(hole.ok && packs_of(hole) != nullptr && hole_core_implicit,
-              "known hole (pinned): stale off + requirement replaced by its edition runs the feature beside its conflict");
+        const ModResolution closed = plan(a);
+        check(closed.ok && !packs_of(closed) && !core_implicit(closed),
+              "stale off + requirement replaced by its edition: the feature stays off, no implicit entry");
+        /* A requirement that derives a feature beside one it conflicts with
+         * refuses the plan, naming both, instead of running them together. */
+        write_text(a / "installed/other.mod/1.0.0/manifest.toml", other);
+        write_text(a / "state.toml",
+                   "format_version = 2\n[[feature]]\npackage_id = \"other.mod\"\nid = \"needs\"\nenabled = true\n"
+                   "[[feature]]\npackage_id = \"other.mod\"\nid = \"big\"\nenabled = true\n"
+                   "[[feature]]\npackage_id = \"core.mod\"\nid = \"core\"\nenabled = false\n");
+        const ModResolution derived_conflict = plan(a);
+        const bool named = std::any_of(derived_conflict.diagnostics.begin(), derived_conflict.diagnostics.end(),
+            [](const ModResolution::Diagnostic& d) {
+                return d.resource == "feature-conflict" &&
+                       ((d.package_id == "core.mod" && d.other_feature_id == "big") ||
+                        (d.other_package_id == "core.mod" && d.feature_id == "big"));
+            });
+        check(!derived_conflict.ok && core_implicit(derived_conflict) && named,
+              "a requirement deriving a feature beside its conflict refuses the plan with the conflict diagnostic");
         /* A requires_feature [[constraint]] cannot name another package's
          * feature, so it is no substitute for the cross-package requirement. */
         write_text(a / "installed/other.mod/1.0.0/manifest.toml", other +

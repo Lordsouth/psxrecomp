@@ -3853,12 +3853,27 @@ std::map<std::string, ModSelection> ModPackageManager::effective_selections(
     std::vector<ModResolution::ImplicitFeature>* implicit,
     std::vector<ModResolution::Diagnostic>* diagnostics,
     std::vector<std::string>* errors) const {
-    std::map<std::string, ModSelection> effective = selections_;
+    std::map<std::string, ModSelection> effective;
     const ModSelection blank;
     const auto selection_of = [&](const std::string& id) -> const ModSelection& {
         const auto found = effective.find(id);
         return found == effective.end() ? blank : found->second;
     };
+    /* Requirements and editions settle together. A requirement whose owning
+     * feature an active edition replaces is not derived: the edition runs in
+     * its place. Each pass starts again from the player's state with every
+     * feature found replaced so far; that set only grows, so this ends, and
+     * only the last pass reports. */
+    std::set<std::pair<std::string, std::string>> replaced;
+    std::vector<ModResolution::ImplicitFeature> pass_implicit;
+    std::vector<ModResolution::Diagnostic> pass_diagnostics;
+    std::vector<std::string> pass_errors;
+    for (;;) {
+    effective = selections_;
+    pass_implicit.clear();
+    pass_diagnostics.clear();
+    pass_errors.clear();
+    std::set<std::pair<std::string, std::string>> replaced_now;
     /* Each requirement is evaluated once it is active; an unmet one is
      * reported once. Activation only ever turns features ON, so the loop
      * reaches a fixed point after at most one pass per derivable feature. */
@@ -3877,8 +3892,8 @@ std::map<std::string, ModSelection> ModPackageManager::effective_selections(
         diagnostic.message = package_id + "/" + requirement.feature_id +
                              " requires " + requirement.package_id + "/" +
                              requirement.required_feature_id + ", but " + why;
-        if (errors) errors->push_back(diagnostic.message);
-        if (diagnostics) diagnostics->push_back(std::move(diagnostic));
+        pass_errors.push_back(diagnostic.message);
+        pass_diagnostics.push_back(std::move(diagnostic));
     };
     bool changed = true;
     while (changed) {
@@ -3893,7 +3908,7 @@ std::map<std::string, ModSelection> ModPackageManager::effective_selections(
                 const ModSelection& owner_selection = selection_of(id);
                 const ModFeature* owner =
                     find_feature(*package, requirement.feature_id);
-                if (!owner ||
+                if (!owner || replaced.count({id, requirement.feature_id}) ||
                     !is_feature_enabled(*package, owner_selection, *owner) ||
                     !conditions_match(*package, owner_selection,
                                       requirement.feature_id,
@@ -3950,10 +3965,8 @@ std::map<std::string, ModSelection> ModPackageManager::effective_selections(
                     continue;
                 }
                 effective[requirement.package_id] = std::move(derived);
-                if (implicit) {
-                    implicit->push_back({requirement.package_id, required->id,
+                pass_implicit.push_back({requirement.package_id, required->id,
                                          id, requirement.feature_id});
-                }
                 changed = true;
             }
         }
@@ -4013,10 +4026,20 @@ std::map<std::string, ModSelection> ModPackageManager::effective_selections(
             }
             effective[id] = std::move(with_edition);
             set_feature_selected(effective[of_id], original->id, false);
-            if (implicit && !was_on)
-                implicit->push_back({id, edition.id, of_id, original->id});
+            replaced_now.emplace(of_id, original->id);
+            if (!was_on)
+                pass_implicit.push_back({id, edition.id, of_id, original->id});
         }
     }
+    bool grew = false;
+    for (const auto& feature : replaced_now)
+        grew = replaced.insert(feature).second || grew;
+    if (!grew) break;
+    }
+    if (implicit) implicit->insert(implicit->end(), pass_implicit.begin(), pass_implicit.end());
+    if (diagnostics)
+        diagnostics->insert(diagnostics->end(), pass_diagnostics.begin(), pass_diagnostics.end());
+    if (errors) errors->insert(errors->end(), pass_errors.begin(), pass_errors.end());
     /* A default-on feature the player never set gives way to an enabled feature
      * it conflicts with. So a state.toml from before the default still launches,
      * and nothing is saved: the feature is back when the other one is off. */
@@ -4175,32 +4198,25 @@ ModResolution ModPackageManager::resolve(const std::string& game_id,
         for (const std::string& conflict : package->conflicts)
             if (active.find(conflict) != active.end())
                 result.errors.push_back(id + " conflicts with " + conflict);
-        /* Feature conflicts. The launcher turns the losing side off when a
-         * feature is ticked, so both enabled means a hand-edited state.toml:
-         * name both features rather than refuse the plan without a reason. */
+        /* Feature conflicts, on the effective selection. The launcher turns
+         * the losing side off when a feature is ticked, so both enabled means
+         * a hand-edited state.toml, or a [[requirement]] deriving a feature
+         * beside one it conflicts with: name both features rather than refuse
+         * the plan without a reason, and never run them side by side. */
         const ModSelection blank;
-        const auto selection_for = [&](const std::string& key)
-            -> const ModSelection& {
-            const auto found = selections_.find(key);
-            return found == selections_.end() ? blank : found->second;
-        };
         const auto effective_for = [&](const std::string& key)
             -> const ModSelection& {
             const auto found = selections.find(key);
             return found == selections.end() ? blank : found->second;
         };
         for (const ModFeature& feature : package->features) {
-            if (!is_feature_enabled(*package, selection_for(id), feature) ||
-                !is_feature_enabled(*package, effective_for(id), feature))
+            if (!is_feature_enabled(*package, effective_for(id), feature))
                 continue;
             for (auto other = active.find(id); other != active.end(); ++other) {
                 for (const ModFeature& other_feature : other->second->features) {
                     if (other->first == id && other_feature.id <= feature.id)
                         continue;
                     if (!is_feature_enabled(*other->second,
-                                            selection_for(other->first),
-                                            other_feature) ||
-                        !is_feature_enabled(*other->second,
                                             effective_for(other->first),
                                             other_feature) ||
                         !features_conflict(*package, feature, *other->second,
