@@ -330,6 +330,12 @@ for name in "${RUNTIME_DIRS[@]+"${RUNTIME_DIRS[@]}"}"; do
   cp -a "${EXE_DIR}/${name}/." "${STAGE}/${name}/"
   echo "staged runtime dir ${name}/"
 done
+# The player's own folders under mods/ (a folder resource's default_root = "mods", such as a
+# title's content packs) are never build output: a developer's leftover must not ship.
+if [[ -d "${STAGE}/mods" ]] && ! "${PY}" "${SCRIPT_DIR}/mod_user_folders.py" "${STAGE}/mods"; then
+  echo "error: could not exclude the player's folders from mods/" >&2
+  exit 1
+fi
 
 # --- Mod catalog, verified against what THIS build declared -------------------
 MANIFEST="$(find "${BUILD_DIR}" -maxdepth 3 -name "psx_mod_catalog_${RUNTIME_TARGET}.txt" -type f 2>/dev/null | head -n1 || true)"

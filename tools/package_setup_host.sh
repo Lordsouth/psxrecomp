@@ -390,6 +390,18 @@ if ((${#RUNTIME_DIRS_OPTIONAL[@]})); then
     copy_runtime_dir "${d}" 1
   done
 fi
+# The player's own folders under mods/ (a folder resource's default_root = "mods", such as a
+# title's content packs) are never build output: a developer's leftover must not ship. Fails closed.
+if [[ -d "${STAGE}/mods" ]]; then
+  _py=""
+  for candidate in python3 python; do
+    if command -v "${candidate}" >/dev/null 2>&1; then _py="${candidate}"; break; fi
+  done
+  if [[ -z "${_py}" ]] || ! "${_py}" "${SCRIPT_DIR}/mod_user_folders.py" "${STAGE}/mods"; then
+    echo "error: could not exclude the player's folders from mods/ (python3 on PATH?)" >&2
+    exit 1
+  fi
+fi
 
 copy_proj() {
   local rel="$1"
