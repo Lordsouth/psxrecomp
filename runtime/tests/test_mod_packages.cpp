@@ -9,6 +9,10 @@
 #include <string>
 #include <vector>
 #include <cstdlib>
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 namespace fs = std::filesystem;
 using namespace PSXRecompV4;
@@ -857,7 +861,47 @@ int main() {
             fs::remove(odd, ec);
             check(plan(a).fingerprint == renamed, "removing it gives the fingerprint back");
         }
+        /* A file no one else can read, or a folder no one else can list (another program holds it open with no
+         * sharing), used to fail the whole resolve. It is hashed as "<path>\0unreadable\n": the resolve succeeds,
+         * the identity changes, and the same every time. */
+        {
+            const fs::path held = a / "packs/p/held.txt", dir = a / "packs/p/held_dir";
+            write_text(held, "x");
+            write_text(dir / "inner.txt", "y");
+            const std::string readable = plan(a).fingerprint;
+            HANDLE hf = CreateFileW(held.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+            const ModResolution file_held = plan(a);
+            check(hf != INVALID_HANDLE_VALUE && file_held.ok && file_held.fingerprint != readable,
+                  "an unreadable file resolves and changes the fingerprint");
+            check(plan(a).fingerprint == file_held.fingerprint, "an unreadable file hashes the same every time");
+            HANDLE hd = CreateFileW(dir.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS,
+                                    nullptr);
+            const ModResolution dir_held = plan(a);
+            check(hd != INVALID_HANDLE_VALUE && dir_held.ok && dir_held.fingerprint != file_held.fingerprint,
+                  "an unlistable folder resolves and changes the fingerprint");
+            check(plan(a).fingerprint == dir_held.fingerprint, "an unlistable folder hashes the same every time");
+            CloseHandle(hf);
+            CloseHandle(hd);
+            check(plan(a).fingerprint == readable, "readable again, the fingerprint is back");
+            fs::remove(held, ec);
+            fs::remove_all(dir, ec);
+            check(plan(a).fingerprint == renamed, "removing them gives the fingerprint back");
+        }
 #endif
+        /* Past the byte cap (PSX_MOD_FOLDER_HASH_MAX_BYTES, far above any real folder) the resolve fails with an error
+         * naming the folder, before a byte is read. */
+        {
+            const fs::path big = a / "packs/p/big.bin";
+            std::ofstream(big, std::ios::binary).put('x');
+            fs::resize_file(big, PSX_MOD_FOLDER_HASH_MAX_BYTES + 1, ec);
+            const ModResolution over = plan(a);
+            const std::string errors = over.errors.empty() ? std::string() : over.errors.front();
+            check(!ec && !over.ok && errors.find("more than") != std::string::npos &&
+                      errors.find("packs") != std::string::npos,
+                  "a folder past the byte cap fails the resolve with a clear error");
+            fs::remove(big, ec);
+            check(plan(a).ok, "under the cap again, it resolves");
+        }
         /* Without identity = "contents" the path still enters, as before. */
         for (const fs::path& r : {a, b})
             write_text(r / "installed/core.mod/1.0.0/manifest.toml", core);

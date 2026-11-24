@@ -11,6 +11,11 @@
 #include <tuple>
 #include <vector>
 
+/* The most bytes a folder with identity = "contents" may hold: 1 GiB, far above
+ * any real content-pack folder (TOML, models and textures of a few MiB). Past it
+ * the resolve fails with an error naming the folder, before a byte is read. */
+#define PSX_MOD_FOLDER_HASH_MAX_BYTES (1ull << 30)
+
 namespace PSXRecompV4 {
 
 /* How finished a feature is, and therefore who is allowed to see it.
@@ -287,7 +292,10 @@ struct ModResource {
     // relative to the mods root beside the executable, so a player-owned
     // folder survives builds and updates. identity = "contents": the plan
     // fingerprint and netplay verification use a hash of the folder's files,
-    // never its path (a missing folder hashes as an empty one).
+    // never its path (a missing folder hashes as an empty one). A file that
+    // cannot be read, or a folder that cannot be listed, hashes as
+    // "<relative path>\0unreadable\n"; a folder past
+    // PSX_MOD_FOLDER_HASH_MAX_BYTES fails the resolve.
     bool default_in_mods_root = false;
     bool content_identity = false;
 };

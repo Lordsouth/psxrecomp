@@ -993,22 +993,52 @@ static std::string path_u8_lossless(const fs::path& p) {
  * relative-path order, each as "<path>\0<size>\n<bytes>", so the hash names
  * what is there, not where it is. A missing folder hashes as an empty one.
  * Paths go through path_u8_lossless, so an odd file name is hashed under that
- * name, never thrown on (the port's content loader walks the same way). */
+ * name, never thrown on (the port's content loader walks the same way). A file
+ * that cannot be opened, or a folder below the root that cannot be listed (say
+ * another program holds it open with no sharing), is hashed as
+ * "<path>\0unreadable\n": the resolve goes on, the identity still changes, and
+ * the program that reads the folder decides what that entry costs. Past
+ * PSX_MOD_FOLDER_HASH_MAX_BYTES in all it fails, before a byte is read. */
 static bool folder_content_sha256(const fs::path& root, std::string& out, std::string& error) {
     psx_sha256_ctx ctx;
     psx_sha256_init(&ctx);
     std::error_code ec;
     if (fs::exists(root, ec)) {
         if (!fs::is_directory(root, ec)) { error = "not a folder: " + path_u8_lossless(root); return false; }
-        std::vector<std::pair<std::string, fs::path>> files;
+        std::vector<std::pair<std::string, fs::path>> files;  /* an empty path: unreadable */
+        uint64_t total = 0;
         for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-            if (!it->is_regular_file(ec)) continue;
-            files.emplace_back(path_u8_lossless(it->path().lexically_relative(root)), it->path());
+            std::error_code entry_ec;
+            if (it->is_directory(entry_ec)) {
+                fs::directory_iterator probe(it->path(), entry_ec);
+                if (entry_ec) {
+                    files.emplace_back(path_u8_lossless(it->path().lexically_relative(root)), fs::path());
+                    it.disable_recursion_pending();
+                }
+                continue;
+            }
+            if (!it->is_regular_file(entry_ec)) continue;
+            const uint64_t size = it->file_size(entry_ec);
+            const bool readable = !entry_ec && std::ifstream(it->path(), std::ios::binary).is_open();
+            files.emplace_back(path_u8_lossless(it->path().lexically_relative(root)),
+                               readable ? it->path() : fs::path());
+            if (readable) total += size;
         }
         if (ec) { error = "cannot list " + path_u8_lossless(root) + ": " + ec.message(); return false; }
+        if (total > PSX_MOD_FOLDER_HASH_MAX_BYTES) {
+            error = path_u8_lossless(root) + " holds more than " +
+                    std::to_string(PSX_MOD_FOLDER_HASH_MAX_BYTES >> 20) + " MiB (" + std::to_string(total >> 20) +
+                    " MiB), more than a contents-identified folder may hold";
+            return false;
+        }
         std::sort(files.begin(), files.end());
         std::vector<char> buffer(1 << 16);
         for (const auto& [rel, path] : files) {
+            if (path.empty()) {
+                const std::string head = rel + '\0' + "unreadable\n";
+                psx_sha256_update(&ctx, (const uint8_t*)head.data(), head.size());
+                continue;
+            }
             std::ifstream in(path, std::ios::binary);
             const uint64_t size = fs::file_size(path, ec);
             if (!in || ec) { error = "cannot read " + path_u8_lossless(path); return false; }
