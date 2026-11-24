@@ -107,6 +107,14 @@ Copy-Item -Recurse -Force $ModsSrc $ModsDst
 Get-ChildItem $ModsDst -Recurse -File -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -eq "state.toml" -or $_.Name -eq "state.toml.tmp" } |
     Remove-Item -Force
+# The player's own folders under mods/ (a folder resource's default_root = "mods", such as a
+# title's content packs) are never build output: a developer's leftover must not ship. Fails closed.
+# (not the Microsoft Store alias in WindowsApps, which only prints an install hint)
+$UserPy = @("python", "python3") | ForEach-Object { Get-Command $_ -ErrorAction SilentlyContinue } |
+    Where-Object { $_.Source -notlike "*\WindowsApps\*" } | Select-Object -First 1
+if (!$UserPy) { throw "no python on PATH; cannot exclude the player's folders from mods/" }
+& $UserPy.Source (Join-Path $PSScriptRoot "mod_user_folders.py") $ModsDst
+if ($LASTEXITCODE -ne 0) { throw "could not exclude the player's folders from mods/" }
 $manifestCount = (Get-ChildItem $ModsDst -Recurse -File -Filter "manifest.toml" `
     -ErrorAction SilentlyContinue | Measure-Object).Count
 if ($manifestCount -lt 1) {

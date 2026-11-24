@@ -108,6 +108,20 @@ class UserFolders(unittest.TestCase):
         text = (TOOLS / "package_setup_host.sh").read_text(encoding="utf-8")
         self.assertLess(text.index('copy_runtime_dir "${d}" 1'), text.index('mod_user_folders.py" "${STAGE}/mods"'))
 
+    def test_macos_and_windows_packagers_run_it_after_their_copy(self):
+        """package_release_macos.sh and package_release.ps1 copy <build>/mods whole themselves: each runs the helper
+        on its staged mods/ after every branch of that copy, and fails closed."""
+        mac = (TOOLS / "package_release_macos.sh").read_text(encoding="utf-8")
+        call = mac.index('mod_user_folders.py" "$APPDIR/Contents/Resources/mods"')
+        for copy in ('stage_data mods "$MODS_SRC"', 'stage_data mods "$BUILD/mods"'):
+            self.assertLess(mac.rindex(copy, 0, call), call, copy)
+        self.assertLess(mac.index('die "no mod catalog found'), call)   # after the whole if/elif/else
+        self.assertIn("|| die \"could not exclude the player's folders", mac[call:call + 200])
+        win = (TOOLS / "package_release.ps1").read_text(encoding="utf-8")
+        call = win.index('"mod_user_folders.py") $ModsDst')
+        self.assertLess(win.index("Copy-Item -Recurse -Force $ModsSrc $ModsDst"), call)
+        self.assertIn('if ($LASTEXITCODE -ne 0) { throw "could not exclude', win[call:call + 200])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -184,6 +184,12 @@ elif [ -d "$MODS_SRC" ]; then
 else
     die "no mod catalog found: neither $BUILD/mods nor $MODS_SRC exists (rebuild the runtime target)"
 fi
+# The player's own folders under mods/ (a folder resource's default_root = "mods", such as a
+# title's content packs) are never build output: a developer's leftover must not ship. Fails closed.
+command -v python3 >/dev/null 2>&1 \
+    || die "no python3 on PATH; cannot exclude the player's folders from mods/"
+python3 "$(dirname "$0")/mod_user_folders.py" "$APPDIR/Contents/Resources/mods" \
+    || die "could not exclude the player's folders from mods/"
 _mod_manifests=$(find "$APPDIR/Contents/Resources/mods" -name manifest.toml 2>/dev/null | wc -l)
 [ "$_mod_manifests" -ge 1 ] \
     || die "staged mods/ contains no manifest.toml; the catalog would ship empty"
