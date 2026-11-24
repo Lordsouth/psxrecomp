@@ -2322,6 +2322,11 @@ if(BUILD_TESTING)
         add_test(NAME release_stage_cache_test
                  COMMAND ${Python3_EXECUTABLE}
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release_stage_cache.py)
+        # A staged mods/ never carries the player's own folders (folder
+        # resources with default_root = "mods"): tools/mod_user_folders.py.
+        add_test(NAME mod_user_folders_test
+                 COMMAND ${Python3_EXECUTABLE}
+                         ${PSXRECOMP_ROOT}/tools/tests/test_mod_user_folders.py)
         find_program(PSX_PACKAGE_TEST_BASH NAMES bash
             HINTS "C:/Program Files/Git/bin")
         add_test(NAME package_execution_stage_test
