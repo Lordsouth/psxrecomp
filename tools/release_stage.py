@@ -1006,6 +1006,16 @@ def stage_mods(build_path, stage, runtime_target=None, catalog_manifest=None,
             os.remove(os.path.join(staged_mods, f))
         except OSError:
             pass
+    # So is every folder a catalog resource keeps beside the executable
+    # (default_root = "mods", such as a title's content packs): player data,
+    # which a developer's test run can leave in the build dir.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from mod_user_folders import drop_user_folders
+    try:
+        for rel in drop_user_folders(staged_mods):
+            log("excluded the player's folder mods/%s" % rel)
+    except ValueError as e:
+        _die(str(e))
 
     staged_pkg_dir = os.path.join(staged_mods, 'bundled')
     staged_ids = sorted(d for d in os.listdir(staged_pkg_dir)

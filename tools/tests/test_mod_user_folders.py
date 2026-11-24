@@ -7,6 +7,7 @@ import unittest
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 import mod_user_folders  # noqa: E402
+import release_stage  # noqa: E402
 
 MANIFEST = '''format_version = 14
 id = "example.core"
@@ -70,10 +71,42 @@ class UserFolders(unittest.TestCase):
             self.assertEqual(mod_user_folders.main(["x", str(mods)]), 1)
             self.assertTrue(p.exists())
 
-    def test_both_packagers_run_it_on_the_staged_mods(self):
-        for name in ("package_game_release.sh", "package_setup_host.sh"):
-            text = (TOOLS / name).read_text(encoding="utf-8")
-            self.assertIn('mod_user_folders.py" "${STAGE}/mods"', text, name)
+    def test_release_stage_mods_drops_a_leftover(self):
+        """The real staging path every release packager takes (psx_add_mod_catalog -> stage_mods): an exe dir
+        holding a leftover mods/packs/dw.test stages without it, and with its catalog, art and texture packs."""
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "exe"
+            self.stage(str(exe))
+            (exe / "mods" / "state.toml").write_text("x", encoding="utf-8")
+            catalog = Path(tmp) / "psx_mod_catalog_test.txt"
+            catalog.write_text("example.core\n", encoding="utf-8")
+            stage = Path(tmp) / "stage"
+            logged = []
+            n = release_stage.stage_mods(str(exe), str(stage), catalog_manifest=str(catalog), log=logged.append)
+            self.assertEqual(n, 1)
+            self.assertFalse((stage / "mods" / "packs").exists())
+            self.assertFalse((stage / "mods" / "state.toml").exists())
+            for rel in ("bundled/example.core/1.0.0/manifest.toml", "art/a.png", "texture-packs/t.png"):
+                self.assertTrue((stage / "mods" / rel).exists(), rel)
+            self.assertIn("excluded the player's folder mods/packs", logged)
+            self.assertTrue((exe / "mods" / "packs" / "dw.test" / "pack.toml").exists(), "the build dir is untouched")
+
+    def test_release_stage_mods_refuses_an_unsafe_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "exe"
+            mods = self.stage(str(exe))
+            p = mods / "bundled" / "example.core" / "1.0.0" / "manifest.toml"
+            p.write_text(MANIFEST.replace('default = "packs"', 'default = "bundled"'), encoding="utf-8")
+            catalog = Path(tmp) / "psx_mod_catalog_test.txt"
+            catalog.write_text("example.core\n", encoding="utf-8")
+            with self.assertRaises(release_stage.StageError):
+                release_stage.stage_mods(str(exe), str(Path(tmp) / "stage"), catalog_manifest=str(catalog),
+                                         log=lambda *_: None)
+
+    def test_setup_host_runs_it_on_its_own_copy(self):
+        """package_setup_host.sh copies <exe>/mods itself (rsync or cp), not through stage_mods."""
+        text = (TOOLS / "package_setup_host.sh").read_text(encoding="utf-8")
+        self.assertLess(text.index('copy_runtime_dir "${d}" 1'), text.index('mod_user_folders.py" "${STAGE}/mods"'))
 
 
 if __name__ == "__main__":
