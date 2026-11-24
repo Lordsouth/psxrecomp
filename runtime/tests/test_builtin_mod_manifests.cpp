@@ -56,7 +56,7 @@ int main(int argc, char** argv) {
         {"psx.enhancement.internal-resolution", {"internal-resolution",
             "psx.internal-resolution", {{"resolution", "default"}}}},
     };
-    bool saw_hd = false;
+    bool saw_hd = false, saw_bezel = false;
     for (const auto& entry : fs::recursive_directory_iterator(root)) {
         if (!entry.is_regular_file() || entry.path().filename() != "manifest.toml")
             continue;
@@ -75,6 +75,15 @@ int main(int argc, char** argv) {
                   "HD Texture Packs is host-only");
             check(package.plugins.size() == 1 && package.plugins[0].netplay_host_only,
                   "HD Texture Packs activates a host_only plugin");
+        }
+        if (package.id == "psx.presentation.bezel") {
+            /* Presentation only too: the image the player picks has no
+             * verified identity, so it must stay out of the fingerprint. */
+            saw_bezel = true;
+            check(package.features.size() == 1 && package.features[0].host_only,
+                  "Bezel Artwork is host-only");
+            check(package.plugins.size() == 1 && package.plugins[0].netplay_host_only,
+                  "Bezel Artwork activates a host_only plugin");
         }
         const fs::path version_dir = entry.path().parent_path();
         check(package.version == version_dir.filename().string(),
@@ -144,6 +153,7 @@ int main(int argc, char** argv) {
     check(parsed > 0, "no builtin manifests found under " + root.string());
     check(saw_8mb, "psx.enhancement.8mb-ram builtin package missing");
     check(saw_hd, "psx.enhancement.hd-textures builtin package missing");
+    check(saw_bezel, "psx.presentation.bezel builtin package missing");
     for (const auto& [id, want] : host_enhancements)
         check(want.seen, id + " builtin package missing");
     if (failures == 0)

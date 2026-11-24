@@ -1,4 +1,4 @@
-format_version = 5
+format_version = 11
 id = "psx.presentation.bezel"
 version = "1.0.0"
 name = "Bezel Artwork"
@@ -30,3 +30,6 @@ required = false
 [[plugin]]
 feature = "bezel"
 id = "psx.bezel"
+# Presentation only: the artwork never reaches the guest, so neither the
+# feature nor its image enters the plan fingerprint or an isolated scope.
+netplay = "host_only"
