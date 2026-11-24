@@ -1189,9 +1189,10 @@ identity = "contents"      # fingerprint the files, not the path
   fingerprint, any changed byte or name changes it, and netplay accepts the
   resource as verified (`netplay_resources_verified`) instead of refusing a
   folder. The folder is rehashed on every resolve, and the plugin still reads
-  the live folder, not a snapshot. A file that cannot be opened, or a folder
-  inside it that cannot be listed (another program holding it with no
-  sharing), is hashed as `<path>\0unreadable\n`: the resolve succeeds, the
+  the live folder, not a snapshot. A file that cannot be opened or read in full
+  (at the listing or when it is hashed), or a folder inside it that cannot be
+  listed (another program holding it with no sharing, or a byte-range lock),
+  is hashed as `<path>\0unreadable\n`: the resolve succeeds, the
   fingerprint still changes, and the plugin that reads the folder decides what
   that entry costs. A folder holding more than 1 GiB of readable files
   (`PSX_MOD_FOLDER_HASH_MAX_BYTES`) fails the resolve with an error naming it,

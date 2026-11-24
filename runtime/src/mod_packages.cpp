@@ -994,8 +994,9 @@ static std::string path_u8_lossless(const fs::path& p) {
  * what is there, not where it is. A missing folder hashes as an empty one.
  * Paths go through path_u8_lossless, so an odd file name is hashed under that
  * name, never thrown on (the port's content loader walks the same way). A file
- * that cannot be opened, or a folder below the root that cannot be listed (say
- * another program holds it open with no sharing), is hashed as
+ * that cannot be opened or read in full (at the listing or when it is hashed),
+ * or a folder below the root that cannot be listed (say another program holds
+ * it open with no sharing, or a byte-range lock on it), is hashed as
  * "<path>\0unreadable\n": the resolve goes on, the identity still changes, and
  * the program that reads the folder decides what that entry costs. Past
  * PSX_MOD_FOLDER_HASH_MAX_BYTES in all it fails, before a byte is read. */
@@ -1034,22 +1035,31 @@ static bool folder_content_sha256(const fs::path& root, std::string& out, std::s
         std::sort(files.begin(), files.end());
         std::vector<char> buffer(1 << 16);
         for (const auto& [rel, path] : files) {
-            if (path.empty()) {
+            /* A file that cannot be opened or read in full now (changed since the listing, or another program
+             * holds a byte-range lock on it) is the same unreadable entry: what was hashed of it is taken back. */
+            const psx_sha256_ctx before = ctx;
+            bool readable = !path.empty();
+            if (readable) {
+                std::ifstream in(path, std::ios::binary);
+                std::error_code size_ec;
+                const uint64_t size = fs::file_size(path, size_ec);
+                readable = in && !size_ec;
+                uint64_t left = size;
+                if (readable) {
+                    const std::string head = rel + '\0' + std::to_string(size) + '\n';
+                    psx_sha256_update(&ctx, (const uint8_t*)head.data(), head.size());
+                    while (left && in.read(buffer.data(), (std::streamsize)std::min<uint64_t>(left, buffer.size()))) {
+                        psx_sha256_update(&ctx, (const uint8_t*)buffer.data(), (size_t)in.gcount());
+                        left -= (uint64_t)in.gcount();
+                    }
+                }
+                readable = readable && !left;
+            }
+            if (!readable) {
+                ctx = before;
                 const std::string head = rel + '\0' + "unreadable\n";
                 psx_sha256_update(&ctx, (const uint8_t*)head.data(), head.size());
-                continue;
             }
-            std::ifstream in(path, std::ios::binary);
-            const uint64_t size = fs::file_size(path, ec);
-            if (!in || ec) { error = "cannot read " + path_u8_lossless(path); return false; }
-            const std::string head = rel + '\0' + std::to_string(size) + '\n';
-            psx_sha256_update(&ctx, (const uint8_t*)head.data(), head.size());
-            uint64_t left = size;
-            while (left && in.read(buffer.data(), (std::streamsize)std::min<uint64_t>(left, buffer.size()))) {
-                psx_sha256_update(&ctx, (const uint8_t*)buffer.data(), (size_t)in.gcount());
-                left -= (uint64_t)in.gcount();
-            }
-            if (left) { error = "cannot read " + path_u8_lossless(path); return false; }
         }
     }
     uint8_t digest[32];

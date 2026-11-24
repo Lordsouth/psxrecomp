@@ -887,6 +887,35 @@ int main() {
             fs::remove_all(dir, ec);
             check(plan(a).fingerprint == renamed, "removing them gives the fingerprint back");
         }
+        /* A file that opens but reads short (another program holds a byte-range lock on it) used to fail the resolve
+         * too. It is the same unreadable entry, and the folder's hash is exactly the documented formula: each
+         * readable file "<path>\0<size>\n<bytes>", an unreadable one "<path>\0unreadable\n", in path order. */
+        {
+            const fs::path c = root / "contents-c";
+            write_text(c / "installed/core.mod/1.0.0/manifest.toml", core + "identity = \"contents\"\n");
+            write_text(c / "installed/other.mod/1.0.0/manifest.toml", other);
+            write_text(c / "packs/p/a.txt", "ab");
+            write_text(c / "packs/p/locked.bin", std::string(100, 'z'));
+            HANDLE h = CreateFileW((c / "packs/p/locked.bin").c_str(), GENERIC_READ | GENERIC_WRITE,
+                                   FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+            OVERLAPPED ov{};
+            const bool locked = h != INVALID_HANDLE_VALUE &&
+                                LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 100, 0, &ov);
+            const std::string marked = std::string("p/a.txt") + '\0' + "2\nab" + "p/locked.bin" + '\0' + "unreadable\n";
+            const ModResolution short_read = plan(c);
+            check(locked && short_read.ok && packs_of(short_read) &&
+                      packs_of(short_read)->sha256 == sha256_hex(std::vector<uint8_t>(marked.begin(), marked.end())),
+                  "a file that reads short is hashed as \"<path>\\0unreadable\\n\", and the resolve succeeds");
+            if (locked) UnlockFileEx(h, 0, 100, 0, &ov);
+            if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+            const std::string whole = std::string("p/a.txt") + '\0' + "2\nab" + "p/locked.bin" + '\0' + "100\n" +
+                                      std::string(100, 'z');
+            const ModResolution readable_again = plan(c);
+            check(readable_again.ok && packs_of(readable_again) &&
+                      packs_of(readable_again)->sha256 == sha256_hex(std::vector<uint8_t>(whole.begin(), whole.end())),
+                  "readable again, it is hashed whole");
+            fs::remove_all(c, ec);
+        }
 #endif
         /* Past the byte cap (PSX_MOD_FOLDER_HASH_MAX_BYTES, far above any real folder) the resolve fails with an error
          * naming the folder, before a byte is read. */
