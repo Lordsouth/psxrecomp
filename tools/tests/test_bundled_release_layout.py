@@ -105,7 +105,9 @@ class TemplateContract(unittest.TestCase):
     def test_links_committed_bios_backends(self):
         self.assertNotIn("generate_openbios", self.text, "BIOS C is committed, not emitted in CI")
         self.assertIn("-DPSXRECOMP_BIOS_STALE_FATAL=ON", self.text)
-        self.assertIn("BIOS backends linked: .*SCPH1001", self.text)
+        # SCPH-1001 is local-only since #575 (771ded81): the release links the tracked OpenBIOS backend
+        # (test_configures_a_full_build) and must not require the untracked retail one.
+        self.assertNotIn("BIOS backends linked: .*SCPH1001", self.text)
 
     def test_configures_a_full_build(self):
         self.assertIn("-DPSXRECOMP_REQUIRE_GAME_C=ON", self.text)
