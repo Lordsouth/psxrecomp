@@ -1859,16 +1859,20 @@ int main(int argc, char** argv) {
 
     /* An isolated package beside a resource with no verified identity (a file
      * the player picked) once refused to start the session. The scope is now
-     * the plan's path-free savestate_fingerprint: established, and the same
-     * under another folder holding the same mods. */
+     * the plan's path-free savestate_fingerprint: established, the same under
+     * another folder holding the same mods, and another when the isolated
+     * package's contents-identified folder holds other packs. */
     {
-        std::string scopes[2], fingerprints[2];
-        for (int i = 0; i < 2; ++i) {
-            const fs::path r = root / (i ? "scope-b" : "scope-a");
+        std::string scopes[3], fingerprints[3];
+        for (int i = 0; i < 3; ++i) {
+            const fs::path r = root / (i == 0 ? "scope-a" : i == 1 ? "scope-b" : "scope-c");
             write_text(r / "bundled/iso.mod/1.0.0/manifest.toml",
                 "format_version = 14\nid = \"iso.mod\"\nversion = \"1.0.0\"\nname = \"Isolated\"\n"
                 "save_compatibility = \"isolated\"\n[[target]]\ngame_id = \"*\"\n"
-                "[[feature]]\nid = \"on\"\nname = \"On\"\ndefault_enabled = true\n");
+                "[[feature]]\nid = \"on\"\nname = \"On\"\ndefault_enabled = true\n"
+                "[[resource]]\nfeature = \"on\"\nid = \"packs\"\nlabel = \"Packs\"\nformat = \"directory\"\n"
+                "default = \"packs\"\ndefault_root = \"mods\"\nidentity = \"contents\"\n");
+            write_text(r / "packs/p/pack.toml", i == 2 ? "id = \"q\"\n" : "id = \"p\"\n");
             write_text(r / "bundled/art.mod/1.0.0/manifest.toml",
                 "format_version = 14\nid = \"art.mod\"\nversion = \"1.0.0\"\nname = \"Art\"\n"
                 "[[target]]\ngame_id = \"*\"\n[[feature]]\nid = \"art\"\nname = \"Art\"\n"
@@ -1887,6 +1891,8 @@ int main(int argc, char** argv) {
         }
         check(scopes[0] == scopes[1] && fingerprints[0] != fingerprints[1],
               "the scope holds no path: the same mods in another folder keep their slots");
+        check(scopes[2].size() == 64 && scopes[2] != scopes[0],
+              "another pack set beside the picked file gets another scope: its states are never offered");
     }
 
     /* Implicit requirement through the real commit/activation path: the
