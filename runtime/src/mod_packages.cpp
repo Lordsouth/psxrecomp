@@ -706,7 +706,8 @@ std::string canonical_resolution(const std::vector<const ModPackage*>& ordered,
                                  const std::vector<ModResolution::DiscDelta>& disc_deltas,
                                  const std::vector<ModResolution::Plugin>& plugins,
                                  const std::vector<ModResolution::Resource>& resources,
-                                 const std::string& source_disc_sha256) {
+                                 const std::string& source_disc_sha256,
+                                 bool unverified_by_id = false) {
     std::ostringstream out;
     out << "source_disc=" << source_disc_sha256 << '\n';
     for (const ModPackage* package : ordered) {
@@ -802,6 +803,8 @@ std::string canonical_resolution(const std::vector<const ModPackage*>& ordered,
                 << resource.sha256;
         else if (resource.content_identity)
             out << resource.format << ":contents:" << resource.sha256;
+        else if (unverified_by_id)
+            out << resource.format << ":unverified";  /* its id is on the line */
         else
             out << resource.path.u8string();
         out << '\n';
@@ -4935,6 +4938,12 @@ ModResolution ModPackageManager::resolve(const std::string& game_id,
             result.derived_discs, result.disc_deltas, result.plugins,
             result.resources,
             disc_sha256));
+    result.savestate_fingerprint = fingerprint_text(
+        canonical_resolution(
+            result.ordered, selections, result.writes, result.overlays,
+            result.derived_discs, result.disc_deltas, result.plugins,
+            result.resources,
+            disc_sha256, true));
     result.selections = selections;
     result.ok = true;
     return result;

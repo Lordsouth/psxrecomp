@@ -411,6 +411,14 @@ struct ModSelection {
 struct ModResolution {
     bool ok = false;
     std::string fingerprint;
+    /* The fingerprint with a resource that has no verified identity (no size
+     * and SHA-256, no identity = "contents") entered by its declared id and
+     * format instead of its path: what an isolated package's save states are
+     * scoped by. It equals fingerprint whenever every resource is verified, so
+     * such a plan keeps its slots; a hashed resource (a contents-identified
+     * folder) still enters by its hash; a resolved path never enters, so moving
+     * the game folder renames no slot. */
+    std::string savestate_fingerprint;
     std::vector<const ModPackage*> ordered;
     struct Write {
         struct Field {

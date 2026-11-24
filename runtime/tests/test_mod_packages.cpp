@@ -966,6 +966,65 @@ int main() {
         fs::remove_all(b, ec);
     }
     {
+        /* An isolated package's save-state identity (savestate_fingerprint):
+         * a resource with no verified identity (a file the player picked)
+         * enters by its declared id, never its path, so it cannot stop an
+         * isolated session and moving the game folder renames no slot; a
+         * contents-identified folder still enters by its hash, so a state
+         * taken under one pack set is never offered under another. */
+        const std::string core =
+            "format_version = 14\nid = \"core.mod\"\nversion = \"1.0.0\"\nname = \"Core\"\n"
+            "resolver = \"declarative\"\nsave_compatibility = \"isolated\"\n[[target]]\ngame_id = \"SLUS-TEST\"\n"
+            "[[feature]]\nid = \"core\"\nname = \"Core\"\ndefault_enabled = true\nhidden = true\n"
+            "[[resource]]\nfeature = \"core\"\nid = \"packs\"\nlabel = \"Packs\"\n"
+            "format = \"directory\"\ndefault = \"packs\"\ndefault_root = \"mods\"\nidentity = \"contents\"\n";
+        const std::string art =
+            "format_version = 14\nid = \"art.mod\"\nversion = \"1.0.0\"\nname = \"Art\"\n"
+            "resolver = \"declarative\"\n[[target]]\ngame_id = \"*\"\n"
+            "[[feature]]\nid = \"art\"\nname = \"Art\"\n"
+            "[[resource]]\nfeature = \"art\"\nid = \"image\"\nlabel = \"Image\"\nformat = \"file\"\n";
+        const fs::path a = root / "scope-a", b = root / "scope-b";
+        const auto state_of = [](const fs::path& r, bool with_art) {
+            std::string s = "format_version = 2\n";
+            if (with_art)
+                s += "[[feature]]\npackage_id = \"art.mod\"\nid = \"art\"\nenabled = true\n"
+                     "[feature.resources]\nimage = \"" + (r / "image.png").generic_string() + "\"\n";
+            return s;
+        };
+        for (const fs::path& r : {a, b}) {
+            write_text(r / "installed/core.mod/1.0.0/manifest.toml", core);
+            write_text(r / "installed/art.mod/1.0.0/manifest.toml", art);
+            write_text(r / "packs/p/pack.toml", "id = \"p\"\n");
+            write_text(r / "image.png", "png");
+            write_text(r / "state.toml", state_of(r, true));
+        }
+        const auto plan = [](const fs::path& r) {
+            ModPackageManager m(r);
+            std::string e;
+            m.scan(&e);
+            m.load_state(&e);
+            return m.resolve("SLUS-TEST");
+        };
+        const ModResolution pa = plan(a), pb = plan(b);
+        const auto unverified = std::find_if(pa.resources.begin(), pa.resources.end(),
+            [](const ModResolution::Resource& r) { return r.id == "image"; });
+        check(pa.ok && pb.ok && unverified != pa.resources.end() && !unverified->bytes &&
+                  !unverified->content_identity && !unverified->host_only,
+              "the picked image is an unverified, guest-visible resource");
+        check(pa.fingerprint != pb.fingerprint, "the plan fingerprint still holds the picked file's path");
+        check(pa.savestate_fingerprint.size() == 64 && pa.savestate_fingerprint == pb.savestate_fingerprint,
+              "the save-state identity holds no path: the same mods under another folder share their slots");
+        write_text(b / "packs/p/pack.toml", "id = \"q\"\n");
+        check(plan(b).savestate_fingerprint != pa.savestate_fingerprint,
+              "another pack set gives another save-state identity: its states are never offered");
+        write_text(a / "state.toml", state_of(a, false));
+        const ModResolution verified = plan(a);
+        check(verified.ok && verified.savestate_fingerprint == verified.fingerprint,
+              "with every resource verified the save-state identity is the fingerprint: existing slots keep their names");
+        fs::remove_all(a, ec);
+        fs::remove_all(b, ec);
+    }
+    {
         const fs::path unsafe_root = root / "unsafe-default";
         write_text(unsafe_root / "installed/unsafe.mod/1.0.0/manifest.toml",
                    "format_version = 5\n"

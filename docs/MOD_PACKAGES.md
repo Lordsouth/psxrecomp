@@ -24,8 +24,16 @@ committed, verified content-plan fingerprint. Disabling it returns to the
 historical slot paths; a different plan uses different slots. Memory-card files
 are unaffected. Preparation and preview do not establish a save-state scope.
 
-The runtime refuses to start an isolated session without a qualified content
-identity. Invalid scopes and truncated paths fail closed, and changing scope
+The namespace is the plan's `savestate_fingerprint`: the fingerprint, except
+that a resource with no verified identity (no size/SHA-256 and no
+`identity = "contents"`, such as a file the player picked) enters by its
+declared id and format rather than its resolved path. With every resource
+verified the two are equal. So such a resource never stops an isolated session
+from starting, and moving the game folder renames no slot; a hashed resource
+(a contents-identified folder) still enters by its hash, so states taken under
+one set of its contents are never offered under another. Host-only resources
+stay out of both. The runtime refuses to start an isolated session only when the
+plan itself is not qualified (uncommitted or failed). Invalid scopes and truncated paths fail closed, and changing scope
 cancels pending slot operations. There is no automatic import from ordinary
 slots. This is filename isolation, not a new state-header compatibility guard;
 explicit developer blob/path loading and manually copied files are outside it.

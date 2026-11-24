@@ -1857,6 +1857,38 @@ int main(int argc, char** argv) {
           "a failed sparse disc guard must leave every write in the sector "
           "untouched");
 
+    /* An isolated package beside a resource with no verified identity (a file
+     * the player picked) once refused to start the session. The scope is now
+     * the plan's path-free savestate_fingerprint: established, and the same
+     * under another folder holding the same mods. */
+    {
+        std::string scopes[2], fingerprints[2];
+        for (int i = 0; i < 2; ++i) {
+            const fs::path r = root / (i ? "scope-b" : "scope-a");
+            write_text(r / "bundled/iso.mod/1.0.0/manifest.toml",
+                "format_version = 14\nid = \"iso.mod\"\nversion = \"1.0.0\"\nname = \"Isolated\"\n"
+                "save_compatibility = \"isolated\"\n[[target]]\ngame_id = \"*\"\n"
+                "[[feature]]\nid = \"on\"\nname = \"On\"\ndefault_enabled = true\n");
+            write_text(r / "bundled/art.mod/1.0.0/manifest.toml",
+                "format_version = 14\nid = \"art.mod\"\nversion = \"1.0.0\"\nname = \"Art\"\n"
+                "[[target]]\ngame_id = \"*\"\n[[feature]]\nid = \"art\"\nname = \"Art\"\n"
+                "[[resource]]\nfeature = \"art\"\nid = \"image\"\nlabel = \"Image\"\nformat = \"file\"\n");
+            write_text(r / "image.png", "png");
+            write_text(r / "state.toml",
+                "format_version = 2\n[[feature]]\npackage_id = \"art.mod\"\nid = \"art\"\nenabled = true\n"
+                "[feature.resources]\nimage = \"" + (r / "image.png").generic_string() + "\"\n");
+            check(PSXRecompV4::mod_runtime_initialize(r, "SLUS-SCOPE", 0x80002000, {}, &error) &&
+                      PSXRecompV4::mod_runtime_commit(stock_path, &error),
+                  "isolated plan with a picked file commits");
+            check(PSXRecompV4::mod_runtime_savestate_scope(scopes[i], &error) && scopes[i].size() == 64,
+                  "an isolated plan with an unverified resource still gets a save-state scope");
+            fingerprints[i] = PSXRecompV4::mod_runtime_fingerprint();
+            fs::remove_all(r, ec);
+        }
+        check(scopes[0] == scopes[1] && fingerprints[0] != fingerprints[1],
+              "the scope holds no path: the same mods in another folder keep their slots");
+    }
+
     /* Implicit requirement through the real commit/activation path: the
      * hidden required feature's activation plugin runs, the state.toml commit
      * writes never gains the derived activation (it is not a choice),

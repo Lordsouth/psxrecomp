@@ -3332,11 +3332,18 @@ bool mod_runtime_savestate_scope(std::string& scope, std::string* error) {
     const bool isolated = std::any_of(s.plan.ordered.begin(), s.plan.ordered.end(),
         [](const ModPackage* package) { return package->save_compatibility == "isolated"; });
     if (isolated) {
-        const std::string& fingerprint = s.plan.fingerprint;
+        /* A resource with no verified identity (a file the player picked, a
+         * path-only folder) enters the scope by its declared id, not its path
+         * (ModResolution::savestate_fingerprint), so it neither blocks the
+         * session nor renames slots when the game folder moves. Hashed
+         * resources keep their hash, so another content set (another packs
+         * folder) never shares a slot. */
+        const std::string& fingerprint = netplay_resources_verified(s.plan)
+            ? s.plan.fingerprint : s.plan.savestate_fingerprint;
         if (!s.plan.ok || fingerprint.size() != 64 ||
             !std::all_of(fingerprint.begin(), fingerprint.end(), [](char c) {
                 return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-            }) || !netplay_resources_verified(s.plan)) {
+            })) {
             if (error && error->empty()) *error = "Isolated save states require a verified content plan";
             return false;
         }
