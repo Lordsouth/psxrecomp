@@ -190,7 +190,7 @@ versions stay readable so installed packages survive an update, and each
 section below notes the version a field first required.
 
 ```toml
-format_version = 12
+format_version = 14
 id = "example.localization"
 version = "1.2.0"
 name = "Example Localization Pack"
@@ -875,8 +875,13 @@ A `default_enabled = true` feature the player has never set gives way by itself
 to an enabled feature it conflicts with. Nothing is saved, so a `state.toml` from
 before the default still launches, and the feature is back once the other is off.
 
-If both sides are enabled anyway (a hand-edited `state.toml`), resolution
-fails with one diagnostic per conflicting pair that names both features, for
+Conflicts are judged on the effective selection (see
+[Feature editions](#feature-editions)): after requirements and editions have
+settled, so a feature that an `[[requirement]]` derives counts as enabled, and
+one that an edition replaced does not. If both sides are enabled anyway (a
+hand-edited `state.toml`, or a requirement deriving a feature beside one it
+conflicts with), resolution fails with one diagnostic per conflicting pair that
+names both features, for
 example `dw.1_5/dw15 (Digimon World 1.5) conflicts with
 dw.vanilla.roster/roster (52 new raisable Digimon); turn one of them off`. The launcher
 marks both feature rows.
@@ -914,6 +919,14 @@ have at least one `requires_feature` constraint or unconditional
 `edition_of` must name another feature. Do not
 also declare the two as conflicting: the substitution already keeps them from
 running together, and a conflict would turn one off.
+
+Requirements and editions settle together: each pass of `effective_selections()`
+starts again from the player's state with every feature found replaced so far,
+until that set stops growing. A
+`[[requirement]]` whose owning feature an active edition replaces is not
+derived, since the edition runs in its place (with its own requirements). So a
+default-on feature turned off in `state.toml`, needed only by a feature an
+edition has replaced, stays off and is not listed in `implicit_features`.
 
 ## State and migration
 
