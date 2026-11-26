@@ -3068,8 +3068,8 @@ int main() {
             output["out"] = mode == 1 ? folder / "elsewhere" : out;
             return true;
         }), "folder preparer registered");
-        const auto manager = [&](ModPackageManager& m) {
-            m.set_root(folder);
+        const auto manager = [&](ModPackageManager& m, const fs::path& r) {
+            m.set_root(r);
             std::string e;
             check(m.scan(&e) && m.scan_errors().empty() && m.load_state(&e), "generated package scans");
         };
@@ -3083,14 +3083,14 @@ int main() {
          * package with no folder resource at all and no folder on disk. */
         write_text(manifest, head_text);
         ModPackageManager plain;
-        manager(plain);
+        manager(plain, folder);
         const ModResolution baseline = plain.resolve("SLUS-TEST");
         check(baseline.ok && !baseline.fingerprint.empty(), "the package without the folder resolves");
         write_text(manifest, head_text + out_resource + "identity = \"contents\"\n");
         write_bytes(generated / "a.bin", {9});
         {
             ModPackageManager off;
-            manager(off);
+            manager(off, folder);
             const ModResolution with_files = off.resolve("SLUS-TEST");
             check(with_files.ok && with_files.fingerprint == baseline.fingerprint &&
                       with_files.savestate_fingerprint == baseline.savestate_fingerprint,
@@ -3105,7 +3105,7 @@ int main() {
 
         /* prepared_folder_output */
         ModPackageManager on;
-        manager(on);
+        manager(on, folder);
         check(on.set_feature_enabled("gen.mod", "gen", true, &error), error.c_str());
         check(on.prepare_resources("SLUS-TEST", {}, folder / "cache", &error), error.c_str());
         check(calls == 1 && seen.size() == 1 && seen.count("out") && seen.at("out") == generated,
@@ -3124,7 +3124,38 @@ int main() {
         const ModResolution edited = on.resolve("SLUS-TEST");
         check(edited.ok && edited.fingerprint != prepared.fingerprint,
               "changing a prepared file changes the fingerprint");
-        /* Off again with the binding kept in the selection: still not part of
+        /* A prepared folder at its default is not persisted: state.toml holds
+         * no path for it, so a copied state.toml or a moved install cannot point
+         * the plan, or the next preparer, at another install's folder. */
+        const auto read_state = [](const fs::path& r) {
+            std::ifstream in(r / "state.toml", std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        };
+        check(on.save_state(&error), error.c_str());
+        const std::string prepared_state = read_state(folder);
+        check(prepared_state.find("[feature.resources]") == std::string::npos &&
+                  prepared_state.find("generated") == std::string::npos,
+              "a prepared folder at its default is not saved in state.toml");
+        check(edited.ok && out_of(edited) && out_of(edited)->path == generated,
+              "the plan still binds the default folder");
+        {
+            const fs::path other = root / "prepared-folder-copy";
+            const fs::path other_generated = fs::absolute(other / "generated/gen");
+            write_text(other / "bundled/gen.mod/1.0.0/manifest.toml",
+                       head_text + out_resource + "identity = \"contents\"\n");
+            fs::copy_file(folder / "state.toml", other / "state.toml", ec);
+            ModPackageManager copied;
+            manager(copied, other);
+            calls = 0;
+            check(copied.prepare_resources("SLUS-TEST", {}, other / "cache", &error) && calls == 1 &&
+                      seen.count("out") && seen.at("out") == other_generated &&
+                      fs::exists(other_generated / "a.bin"),
+                  "a state.toml copied from another install prepares into this install's folder");
+            const ModResolution copied_plan = copied.resolve("SLUS-TEST");
+            check(copied_plan.ok && out_of(copied_plan) && out_of(copied_plan)->path == other_generated,
+                  "a state.toml copied from another install binds this install's folder");
+        }
+        /* Off again after preparing: still not part of
          * either fingerprint, whatever the folder holds. */
         check(on.set_feature_enabled("gen.mod", "gen", false, &error), error.c_str());
         write_bytes(generated / "a.bin", {0});
@@ -3132,6 +3163,21 @@ int main() {
         check(off_again.ok && off_again.fingerprint == baseline.fingerprint &&
                   off_again.savestate_fingerprint == baseline.savestate_fingerprint,
               "turned off after preparing, the folder leaves both fingerprints");
+        /* Prepared, then off, then saved: the state file equals one that was
+         * never prepared, byte for byte. */
+        check(on.save_state(&error), error.c_str());
+        {
+            const fs::path never_root = root / "prepared-folder-never";
+            write_text(never_root / "bundled/gen.mod/1.0.0/manifest.toml",
+                       head_text + out_resource + "identity = \"contents\"\n");
+            ModPackageManager never;
+            manager(never, never_root);
+            check(never.set_feature_enabled("gen.mod", "gen", true, &error) &&
+                      never.set_feature_enabled("gen.mod", "gen", false, &error) && never.save_state(&error),
+                  error.c_str());
+            check(read_state(folder) == read_state(never_root) && !read_state(folder).empty(),
+                  "prepared then turned off, state.toml equals the never-prepared one");
+        }
 
         /* prepared_folder_wrong_path_refused */
         check(on.set_feature_enabled("gen.mod", "gen", true, &error), error.c_str());
@@ -3145,7 +3191,7 @@ int main() {
         /* folder_output_needs_contents_identity */
         write_text(manifest, head_text + out_resource);
         ModPackageManager by_path;
-        manager(by_path);
+        manager(by_path, folder);
         check(by_path.set_feature_enabled("gen.mod", "gen", true, &error), error.c_str());
         calls = 0;
         check(!by_path.prepare_resources("SLUS-TEST", {}, folder / "cache", &error) && calls == 1 &&

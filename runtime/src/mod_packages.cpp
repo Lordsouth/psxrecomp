@@ -4194,6 +4194,21 @@ bool ModPackageManager::prepare_resources(const std::string& game_id,
                         if (path.empty() || folder == context.folders.end() ||
                             path.lexically_normal() != folder->second.lexically_normal())
                             throw std::runtime_error("preparer output for " + name + " is not its folder");
+                        /* At its default (resolve()'s computation with no selection) the folder is not
+                         * persisted: an absolute path in state.toml would outlive a moved install or a
+                         * copied state.toml and point at another install's folder. */
+                        const ModSelection blank;
+                        const fs::path default_path = effective_resource_path(*package, blank, feature.id, name,
+                            generated_resource_default(id, feature.id, name));
+                        if (!default_path.empty() && path.lexically_normal() == default_path.lexically_normal()) {
+                            const auto selected = pending.find(id);
+                            if (selected != pending.end()) {
+                                const auto selected_feature = selected->second.features.find(feature.id);
+                                if (selected_feature != selected->second.features.end())
+                                    selected_feature->second.resources.erase(name);
+                            }
+                            continue;
+                        }
                     }
                     pending[id].features[feature.id].resources[name] = path.u8string();
                 }

@@ -1513,7 +1513,9 @@ its default, mods root applied), by resource id. The preparer writes its files
 there and returns that path; any other path is refused ("preparer output for
 <id> is not its folder"), and a path-identity folder is still refused as
 unverified. The binding becomes that path and `resolve()` hashes the folder like
-any contents resource. With the feature off the folder is not resolved, so
+any contents resource. A folder at its default is not written to state.toml (an
+absolute path there would outlive a moved install or a copied state.toml); a
+selection the player made elsewhere is kept. With the feature off the folder is not resolved, so
 whatever it holds never reaches the fingerprint or `savestate_fingerprint`.
 Another package's plugin reads the folder's path from the committed plan with
 `psx_mod_resource_path(package, feature, id, ...)` (mod_plugins.h), which
