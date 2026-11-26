@@ -129,8 +129,15 @@
  * v33: guarded load/store effective-address adapter on the master layout.
  * v34: frozen, activation-only immediate selectors on the v33 layout.
  * v35: append native replacement forwarding to v34; old X6 v31 and
- *      experimental v32 caches remain incompatible. */
-#define PSX_OVERLAY_ABI_VERSION 35
+ *      experimental v32 caches remain incompatible.
+ * v36: append mod_function_exit and mod_function_replace. The emitter calls
+ *      psx_mod_function_exit at the jr $ra of every [recompiler]
+ *      mod_function_exit_funcs function and psx_mod_function_replace at the
+ *      entry of every mod_function_replace_funcs one, overlay-resident code
+ *      included, but the shim defined neither, so any shard holding one failed
+ *      to LINK (undefined symbol) and ran interpreted forever: the
+ *      rfe/gte_read_ctrl class again. */
+#define PSX_OVERLAY_ABI_VERSION 36
 
 /* Process-lifetime overlay candidate capacity.  Every accepted manifest F
  * record consumes one slot, even when another DLL carries an identical
@@ -398,6 +405,10 @@ typedef struct OverlayCallbacks {
     uint32_t (*mod_immediate_select)(uint32_t group);
     /* Native function replacements (ABI v35). */
     int (*mod_try_function_replacement)(CPUState *cpu, uint32_t address);
+    /* Game-mod function exit hooks and claiming replacements (ABI v36); NULL
+     * calls none (a replacement then declines and the guest body runs). */
+    void (*mod_function_exit)(CPUState *cpu, uint32_t address);
+    int (*mod_function_replace)(CPUState *cpu, uint32_t address);
 } OverlayCallbacks;
 
 #ifdef __cplusplus

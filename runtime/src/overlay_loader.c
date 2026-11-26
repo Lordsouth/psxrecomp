@@ -2640,6 +2640,10 @@ static void init_callbacks(void) {
             s_callbacks.mod_immediate_select = psx_mod_immediate_select;
             extern int psx_mod_try_function_replacement(CPUState *, uint32_t);
             s_callbacks.mod_try_function_replacement = psx_mod_try_function_replacement;
+            extern void psx_mod_function_exit(CPUState *, uint32_t);
+            s_callbacks.mod_function_exit = psx_mod_function_exit;
+            extern int psx_mod_function_replace(CPUState *, uint32_t);
+            s_callbacks.mod_function_replace = psx_mod_function_replace;
         }
         /* ABI v14: GTE precision-store tracker — the emitter emits a direct
          * gte_precision_store_word() call for every swc2 (GTE store-word),

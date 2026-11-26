@@ -14,6 +14,17 @@
 #include "gpu.h"
 #include "gpu_hd_textures.h"
 #include "cpu_state.h"
+#include "overlay_api.h"
+
+#ifdef MOD_HOOK_SHARD
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+#endif
 
 #include <array>
 #include <chrono>
@@ -444,6 +455,62 @@ static void check(bool value, const char* message) {
         failures++;
     }
 }
+
+#ifdef MOD_HOOK_SHARD
+/* A rebuilt shard holding a function with a replacement and an exit hook (tests/mod_hook_shard_fixture.c): it linked
+ * (the build made it, where a hook call the preamble does not forward is an undefined symbol), and once overlay_init
+ * hands it the host's psx_mod_function_replace and psx_mod_function_exit, as overlay_loader.c's init_callbacks does,
+ * each call reaches the plugin registered for its address: a claim skips the body and the exit, a decline runs both. */
+static CPUState hook_shard_cpu;
+static CPUState* exit_seen_cpu;
+static uint32_t exit_seen_address;
+static int exit_calls, replace_calls, replace_claims;
+static void exit_plugin(CPUState* cpu, uint32_t address) {
+    exit_seen_cpu = cpu;
+    exit_seen_address = address;
+    ++exit_calls;
+}
+static int replace_plugin(CPUState* cpu, uint32_t address) {
+    ++replace_calls;
+    if (!replace_claims || address != 0x80010000u) return 0;
+    cpu->gpr[2] = 7u;
+    return 1;
+}
+static void test_rebuilt_shard_hooks() {
+#if defined(_WIN32)
+    HMODULE shard = LoadLibraryA(MOD_HOOK_SHARD);
+    const auto sym = [&](const char* name) { return shard ? (void*)GetProcAddress(shard, name) : nullptr; };
+#else
+    void* shard = dlopen(MOD_HOOK_SHARD, RTLD_NOW | RTLD_LOCAL);
+    const auto sym = [&](const char* name) { return shard ? dlsym(shard, name) : nullptr; };
+#endif
+    const auto init = (void (*)(const OverlayCallbacks*))sym("overlay_init");
+    const auto fn = (void (*)(CPUState*))sym("func_80010000");
+    check(init && fn, "the rebuilt shard loads with overlay_init and its function");
+    if (!init || !fn) return;
+    check(psx_mod_register_function_exit_plugin("runtime.exit-shard", 0x80010000u, exit_plugin),
+          "register the exit plugin");
+    check(psx_mod_register_function_replace_plugin("runtime.replace-shard", 0x80010000u, replace_plugin),
+          "register the replace plugin");
+    OverlayCallbacks callbacks{};
+    init(&callbacks);
+    fn(&hook_shard_cpu);
+    check(exit_calls == 0 && replace_calls == 0 && hook_shard_cpu.gpr[2] == 1u,
+          "a host with neither callback: the shard runs its body, no call");
+    callbacks.mod_function_replace = psx_mod_function_replace;
+    callbacks.mod_function_exit = psx_mod_function_exit;
+    init(&callbacks);
+    hook_shard_cpu.gpr[2] = 0;
+    fn(&hook_shard_cpu);
+    check(replace_calls == 1 && exit_calls == 1 && exit_seen_cpu == &hook_shard_cpu &&
+          exit_seen_address == 0x80010000u && hook_shard_cpu.gpr[2] == 1u,
+          "declined: the body runs and its exit call reaches the plugin with its cpu and address");
+    replace_claims = 1;
+    fn(&hook_shard_cpu);
+    check(replace_calls == 2 && exit_calls == 1 && hook_shard_cpu.gpr[2] == 7u,
+          "claimed: the replacement's result stands, no body, no exit call");
+}
+#endif
 
 static void write_text(const fs::path& path, const std::string& text) {
     fs::create_directories(path.parent_path());
@@ -1409,6 +1476,9 @@ int main(int argc, char** argv) {
     if (argc == 6 && std::string(argv[1]) == "--disc-delta-e2e")
         return disc_delta_e2e(argv[2], argv[3], argv[4], argv[5]);
     test_commands();
+#ifdef MOD_HOOK_SHARD
+    test_rebuilt_shard_hooks();
+#endif
     if (argc > 1 && std::string(argv[1]) == "--commands-only") {
         std::cout << "mod command tests: " << failures << " failures\n";
         return failures ? 1 : 0;

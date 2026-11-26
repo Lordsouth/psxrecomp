@@ -1517,6 +1517,19 @@ if(BUILD_TESTING)
             target_link_options(mod_runtime_test PRIVATE -Wl,--stack,16777216)
         endif()
     endif()
+    # A rebuilt shard with a replacement and an exit hook, built as compile_overlays.py builds one (the preamble, a shard's defines,
+    # a shared library): it links only when the preamble forwards every symbol the emitter calls.
+    if(NOT MSVC)
+        add_library(mod_hook_shard_fixture SHARED tests/mod_hook_shard_fixture.c)
+        target_include_directories(mod_hook_shard_fixture PRIVATE include)
+        target_compile_definitions(mod_hook_shard_fixture PRIVATE
+            PSX_OVERLAY_DLL_BUILD PSX_NO_DEBUG_TOOLS PSX_ENABLE_BLOCK_CYCLES=1 PSX_OVERLAY_FLAVOR=0)
+        set_target_properties(mod_hook_shard_fixture PROPERTIES PREFIX "")
+        target_compile_definitions(mod_runtime_test PRIVATE
+            MOD_HOOK_SHARD="$<TARGET_FILE:mod_hook_shard_fixture>")
+        target_link_libraries(mod_runtime_test PRIVATE ${CMAKE_DL_LIBS})
+        add_dependencies(mod_runtime_test mod_hook_shard_fixture)
+    endif()
     add_test(NAME mod_runtime_test COMMAND mod_runtime_test)
     add_test(NAME mod_commands_test COMMAND mod_runtime_test --commands-only)
     add_test(NAME mod_netplay_missing_plugin_test COMMAND mod_runtime_test --missing-profile)

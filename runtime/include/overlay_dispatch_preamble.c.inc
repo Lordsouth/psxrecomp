@@ -289,6 +289,14 @@ int psx_mod_try_function_replacement(CPUState *cpu, uint32_t address) {
     return g_cbs.mod_try_function_replacement ?
         g_cbs.mod_try_function_replacement(cpu, address) : 0;
 }
+void psx_mod_function_exit(CPUState *cpu, uint32_t address) {
+    overlay_flush_cycles();
+    if (g_cbs.mod_function_exit) g_cbs.mod_function_exit(cpu, address);
+}
+int psx_mod_function_replace(CPUState *cpu, uint32_t address) {
+    overlay_flush_cycles();
+    return g_cbs.mod_function_replace ? g_cbs.mod_function_replace(cpu, address) : 0;
+}
 int32_t psx_ws_depth_bound(int32_t imm) {
     return g_cbs.ws_depth_bound ? g_cbs.ws_depth_bound(imm) : imm;
 }

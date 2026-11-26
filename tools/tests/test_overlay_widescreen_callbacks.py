@@ -31,6 +31,13 @@ static int entry(CPUState *cpu, uint32_t address) {
     assert(cycles == 17); seen_cpu = cpu; seen_address = address;
     cpu->pc = cpu->gpr[31]; return 1;
 }
+static uint32_t exit_address;
+static void exit_hook(CPUState *cpu, uint32_t address) {
+    assert(cycles == 25 && cpu); exit_address = address;
+}
+static int claim(CPUState *cpu, uint32_t address) {
+    assert(cycles == 27); cpu->gpr[2] = address; return 1;
+}
 static int replace(CPUState *cpu, uint32_t address) {
     assert(cycles == 20);
     cpu->gpr[2] = address;
@@ -44,7 +51,7 @@ int main(void) {
     callbacks.cpu_charge = advance;
     overlay_init(&callbacks);
     assert(overlay_abi() == PSX_OVERLAY_ABI_TAG);
-    assert(PSX_OVERLAY_ABI_VERSION == 35);
+    assert(PSX_OVERLAY_ABI_VERSION == 36);
     assert((overlay_abi() & 0xFFFF) != 30 && (overlay_abi() & 0xFFFF) != 31);
     assert(psx_ws_screen_x_bound(-256) == -512);
     assert(psx_ws_screen_x_bound(256) == 512);
@@ -59,6 +66,20 @@ int main(void) {
     psx_advance_cycles(3);
     assert(psx_mod_try_function_replacement(&cpu, 0x80031474));
     assert(cpu.gpr[2] == 0x80031474);
+    psx_mod_function_exit(&cpu, 0x800D57EC);              /* NULL: no call */
+    assert(exit_address == 0);
+    callbacks.mod_function_exit = exit_hook;
+    overlay_init(&callbacks);
+    psx_advance_cycles(5);
+    psx_mod_function_exit(&cpu, 0x800D57EC);
+    assert(exit_address == 0x800D57EC);
+    callbacks.mod_function_exit = 0;
+    assert(!psx_mod_function_replace(&cpu, 0x800E2544));    /* NULL: declines */
+    callbacks.mod_function_replace = claim;
+    overlay_init(&callbacks);
+    psx_advance_cycles(2);
+    assert(psx_mod_function_replace(&cpu, 0x800E2544) && cpu.gpr[2] == 0x800E2544);
+    callbacks.mod_function_replace = 0;
     callbacks.ws_screen_x_bound = 0; callbacks.mod_function_entry = 0;
     overlay_init(&callbacks);
     assert(psx_ws_screen_x_bound(-256) == -256);
