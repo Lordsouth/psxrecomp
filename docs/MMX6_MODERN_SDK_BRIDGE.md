@@ -4,8 +4,9 @@
 isolated native-services candidate. It preserves master's guarded memory-address
 adapters, frozen immediate selectors, host-only feature exclusion, exact-disc
 fingerprints, callback guards and current setjmp/longjmp fixture wrappers.
-The combined overlay layout is ABI **35**, appending the replacement callback
-after master's ABI34 fields. All game/BIOS/overlay inputs must regenerate.
+The combined overlay layout is ABI **36** (35 appended the replacement callback
+after master's ABI34 fields; 36, `bba0c35f`, appended the function exit and replace
+hooks for rebuilt shards). All game/BIOS/overlay inputs must regenerate.
 Newer PCM, override, disc-request, live-option, memory-address and host-output
 callbacks use the same explicit ownership restoration. The original validation
 below is historical evidence; combined source/build/game qualification is
