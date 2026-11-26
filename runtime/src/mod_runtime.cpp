@@ -4144,13 +4144,25 @@ extern "C" int psx_mod_current_resource_path(const char* resource_id,
                                              char* out, uint32_t out_size) {
     using namespace PSXRecompV4;
     if (out && out_size) out[0] = '\0';
-    if (!resource_id || !resource_id[0] || !out || out_size == 0)
+    const auto* plugin = state().current_plugin;
+    if (!plugin) return 0;
+    return psx_mod_resource_path(plugin->package_id.c_str(), plugin->feature_id.c_str(),
+                                 resource_id, out, out_size);
+}
+
+extern "C" int psx_mod_resource_path(const char* package_id, const char* feature_id,
+                                     const char* resource_id, char* out,
+                                     uint32_t out_size) {
+    using namespace PSXRecompV4;
+    if (out && out_size) out[0] = '\0';
+    if (!package_id || !feature_id || !resource_id || !resource_id[0] || !out ||
+        out_size == 0)
         return 0;
     RuntimeMods& s = state();
-    if (!s.initialized || !s.plan.ok || !s.current_plugin) return 0;
+    if (!s.initialized || !s.plan.ok) return 0;
     for (const ModResolution::Resource& resource : s.plan.resources) {
-        if (resource.package_id != s.current_plugin->package_id ||
-            resource.feature_id != s.current_plugin->feature_id ||
+        if (resource.package_id != package_id ||
+            resource.feature_id != feature_id ||
             resource.id != resource_id)
             continue;
         const std::string text = resource.path.u8string();

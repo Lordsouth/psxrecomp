@@ -664,6 +664,16 @@ int psx_mod_feature_set_option(const char* package_id, const char* feature_id,
  */
 int psx_mod_current_resource_path(const char* resource_id,
                                   char* out, uint32_t out_size);
+/* The committed plan's resolved path of package_id/feature_id's resource_id; 0
+ * when that feature is not in the committed plan (off, or its package
+ * inactive) or the path does not fit. Plugins are linked trusted code; this
+ * reads the plan only, like psx_mod_current_resource_path does for the
+ * plugin's own feature. It lets one package's plugin read another package's
+ * resource (say a folder a toggle package's preparer fills) without relying on
+ * the order the two packages' plugins activate in. */
+int psx_mod_resource_path(const char* package_id, const char* feature_id,
+                          const char* resource_id, char* out,
+                          uint32_t out_size);
 /* Configure the host HD texture pack from this callback's directory resource.
  * Replacements are currently OpenGL-only; dumping also works on software and
  * Vulkan. Configuration is host state, never guest RAM or savestate data.

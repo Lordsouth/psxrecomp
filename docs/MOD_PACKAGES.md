@@ -1515,6 +1515,9 @@ there and returns that path; any other path is refused ("preparer output for
 unverified. The binding becomes that path and `resolve()` hashes the folder like
 any contents resource. With the feature off the folder is not resolved, so
 whatever it holds never reaches the fingerprint or `savestate_fingerprint`.
+Another package's plugin reads the folder's path from the committed plan with
+`psx_mod_resource_path(package, feature, id, ...)` (mod_plugins.h), which
+answers 0 while that feature is off.
 
 Register via `mod_register_media_preparer` in mod_packages.h. Ship any worker
 and its runtime dependencies with the title: players should only supply media.

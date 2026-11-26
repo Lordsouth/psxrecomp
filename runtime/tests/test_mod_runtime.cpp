@@ -421,6 +421,16 @@ static int test_option_changed(const char* option_id, const char* value) {
 static void test_big_ram_activation(void) {
     big_ram_activations++;
 }
+/* plan_resource_path: a plugin of one package reads another package's resource. */
+static int path_reader_activations;
+static int path_reader_result;
+static std::string path_reader_value;
+static void test_path_reader_activation(void) {
+    ++path_reader_activations;
+    char path[4096];
+    path_reader_result = psx_mod_resource_path("path.owner", "gen", "out", path, sizeof path);
+    path_reader_value = path;
+}
 
 static void test_restore_plugin(void) {
     restore_calls++;
@@ -1893,6 +1903,55 @@ int main(int argc, char** argv) {
               "the scope holds no path: the same mods in another folder keep their slots");
         check(scopes[2].size() == 64 && scopes[2] != scopes[0],
               "another pack set beside the picked file gets another scope: its states are never offered");
+    }
+
+    /* plan_resource_path: one package's plugin reads another package's folder.
+     * Package path.reader's plugin reads path.owner/gen's contents folder from
+     * the committed plan; 0 while that feature is off (path.owner inactive),
+     * for an unknown id, and when the buffer is too small. */
+    {
+        const fs::path r = root / "plan-resource-path";
+        write_text(r / "bundled/path.reader/1.0.0/manifest.toml",
+            "format_version = 14\nid = \"path.reader\"\nversion = \"1.0.0\"\nname = \"Reader\"\n"
+            "[[target]]\ngame_id = \"*\"\n[[feature]]\nid = \"core\"\nname = \"Core\"\ndefault_enabled = true\n"
+            "[[plugin]]\nfeature = \"core\"\nid = \"test.path-reader\"\n");
+        write_text(r / "bundled/path.owner/1.0.0/manifest.toml",
+            "format_version = 14\nid = \"path.owner\"\nversion = \"1.0.0\"\nname = \"Owner\"\n"
+            "[[target]]\ngame_id = \"*\"\n[[feature]]\nid = \"gen\"\nname = \"Gen\"\n"
+            "[[resource]]\nfeature = \"gen\"\nid = \"out\"\nlabel = \"Out\"\nformat = \"directory\"\n"
+            "hidden = true\ndefault = \"generated/gen\"\ndefault_root = \"mods\"\nidentity = \"contents\"\n");
+        check(PSXRecompV4::mod_register_activation_plugin("test.path-reader", test_path_reader_activation),
+              "path reader plugin registers");
+        const auto session = [&](bool owner_on) {
+            write_text(r / "state.toml",
+                std::string("format_version = 2\n[[feature]]\npackage_id = \"path.owner\"\nid = \"gen\"\nenabled = ") +
+                (owner_on ? "true" : "false") + "\n");
+            path_reader_activations = 0;
+            path_reader_result = -1;
+            path_reader_value = "unset";
+            check(PSXRecompV4::mod_runtime_initialize(r, "SLUS-PATH", 0x80002000, {}, &error) &&
+                      PSXRecompV4::mod_runtime_commit(stock_path, &error),
+                  error.c_str());
+            mod_runtime_activate_plugins();
+            check(path_reader_activations == 1, "the reader package's plugin activates");
+        };
+        session(true);
+        const std::string expected = fs::absolute(r / "generated/gen").u8string();
+        check(path_reader_result == 1 && path_reader_value == expected,
+              "a plugin reads another package's committed resource path");
+        char buffer[4096];
+        check(psx_mod_resource_path("path.owner", "gen", "nope", buffer, sizeof buffer) == 0 && !buffer[0],
+              "an unknown resource id reads 0");
+        check(psx_mod_resource_path("path.owner", "gen", "out", buffer, (uint32_t)expected.size()) == 0 &&
+                  !buffer[0],
+              "a buffer without room for the path and its terminator reads 0");
+        check(psx_mod_resource_path("path.owner", "gen", "out", buffer, (uint32_t)expected.size() + 1) == 1 &&
+                  expected == buffer,
+              "an exact-fit buffer reads the path");
+        session(false);
+        check(path_reader_result == 0 && path_reader_value.empty(),
+              "the owner feature off (its package inactive), the path reads 0");
+        fs::remove_all(r, ec);
     }
 
     /* Implicit requirement through the real commit/activation path: the
