@@ -387,6 +387,10 @@ struct ModPrepareContext {
     std::filesystem::path cache_root;
     std::filesystem::path application_dir;
     std::map<std::string, std::filesystem::path> inputs;
+    // Where each of this feature's contents-identity folder resources resolves
+    // now (its selection, else its default, mods root applied), by resource id.
+    // The preparer fills these and returns that path as the output.
+    std::map<std::string, std::filesystem::path> folders;
     ModPrepareProgress progress;
 };
 using ModMediaPreparer = std::function<bool(const ModPrepareContext&,

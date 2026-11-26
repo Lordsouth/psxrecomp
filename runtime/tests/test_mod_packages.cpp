@@ -3037,6 +3037,123 @@ int main() {
         write_bytes(asset, {4,3,2,1});check(!reload.resolve("SLUS-TEST").ok, "corrupt derived output fails engine verification");
     }
 
+    /* Format 9 + 14: a preparer may fill a contents-identity folder of its own
+     * feature. The context names where each such folder resolves now; the
+     * output must be that folder, and the plan hashes it like any contents
+     * resource. With the feature off the folder never reaches either
+     * fingerprint. */
+    {
+        const auto folder = root / "prepared-folder";
+        const std::string head_text =
+            "format_version = 14\nid = \"gen.mod\"\nversion = \"1.0.0\"\nname = \"Generated\"\n"
+            "prepare = \"test.folder\"\n[[target]]\ngame_id = \"SLUS-TEST\"\n"
+            "[[feature]]\nid = \"base\"\nname = \"Base\"\ndefault_enabled = true\n"
+            "[[feature]]\nid = \"gen\"\nname = \"Gen\"\n";
+        const std::string out_resource =
+            "[[resource]]\nfeature = \"gen\"\nid = \"out\"\nlabel = \"Out\"\nformat = \"directory\"\n"
+            "hidden = true\nrequired = true\ndefault = \"generated/gen\"\ndefault_root = \"mods\"\n";
+        const fs::path manifest = folder / "bundled/gen.mod/1.0.0/manifest.toml";
+        const fs::path generated = fs::absolute(folder / "generated/gen");
+        int mode = 0, calls = 0;
+        std::map<std::string, fs::path> seen;
+        check(mod_register_media_preparer("test.folder", [&](const ModPrepareContext& context,
+            std::map<std::string, fs::path>& output, std::string&) {
+            if (context.feature_id != "gen") return true;  /* "base" prepares nothing */
+            ++calls;
+            seen = context.folders;
+            const auto found = context.folders.find("out");
+            const fs::path out = found == context.folders.end() ? generated : found->second;
+            write_bytes(out / "a.bin", {1, 2, 3});
+            write_bytes(out / "b/c.bin", {4, 5});
+            output["out"] = mode == 1 ? folder / "elsewhere" : out;
+            return true;
+        }), "folder preparer registered");
+        const auto manager = [&](ModPackageManager& m) {
+            m.set_root(folder);
+            std::string e;
+            check(m.scan(&e) && m.scan_errors().empty() && m.load_state(&e), "generated package scans");
+        };
+        const auto out_of = [](const ModResolution& p) {
+            const auto it = std::find_if(p.resources.begin(), p.resources.end(),
+                [](const ModResolution::Resource& r) { return r.id == "out"; });
+            return it == p.resources.end() ? nullptr : &*it;
+        };
+
+        /* disabled_feature_folder_not_fingerprinted: the baseline is the same
+         * package with no folder resource at all and no folder on disk. */
+        write_text(manifest, head_text);
+        ModPackageManager plain;
+        manager(plain);
+        const ModResolution baseline = plain.resolve("SLUS-TEST");
+        check(baseline.ok && !baseline.fingerprint.empty(), "the package without the folder resolves");
+        write_text(manifest, head_text + out_resource + "identity = \"contents\"\n");
+        write_bytes(generated / "a.bin", {9});
+        {
+            ModPackageManager off;
+            manager(off);
+            const ModResolution with_files = off.resolve("SLUS-TEST");
+            check(with_files.ok && with_files.fingerprint == baseline.fingerprint &&
+                      with_files.savestate_fingerprint == baseline.savestate_fingerprint,
+                  "a disabled feature's folder with files leaves both fingerprints as without it");
+            write_bytes(generated / "a.bin", {8, 7});
+            const ModResolution changed = off.resolve("SLUS-TEST");
+            check(changed.ok && changed.fingerprint == baseline.fingerprint &&
+                      changed.savestate_fingerprint == baseline.savestate_fingerprint,
+                  "changing a disabled feature's folder changes neither fingerprint");
+        }
+        fs::remove_all(generated, ec);
+
+        /* prepared_folder_output */
+        ModPackageManager on;
+        manager(on);
+        check(on.set_feature_enabled("gen.mod", "gen", true, &error), error.c_str());
+        check(on.prepare_resources("SLUS-TEST", {}, folder / "cache", &error), error.c_str());
+        check(calls == 1 && seen.size() == 1 && seen.count("out") && seen.at("out") == generated,
+              "the context names the feature's contents folder, mods root applied");
+        check(on.feature_resource_path("gen.mod", "gen", "out") == generated,
+              "the binding becomes the prepared folder");
+        const std::string a_entry = std::string("a.bin") + '\0' + "3\n" + "\x01\x02\x03";
+        const std::string c_entry = std::string("b/c.bin") + '\0' + "2\n" + "\x04\x05";
+        const std::string formula = a_entry + c_entry;
+        const ModResolution prepared = on.resolve("SLUS-TEST");
+        check(prepared.ok && out_of(prepared) && out_of(prepared)->content_identity &&
+                  out_of(prepared)->sha256 == sha256_hex(std::vector<uint8_t>(formula.begin(), formula.end())),
+              "the prepared folder resolves and hashes as its contents");
+        check(prepared.fingerprint != baseline.fingerprint, "the enabled folder enters the fingerprint");
+        write_bytes(generated / "b/c.bin", {4, 6});
+        const ModResolution edited = on.resolve("SLUS-TEST");
+        check(edited.ok && edited.fingerprint != prepared.fingerprint,
+              "changing a prepared file changes the fingerprint");
+        /* Off again with the binding kept in the selection: still not part of
+         * either fingerprint, whatever the folder holds. */
+        check(on.set_feature_enabled("gen.mod", "gen", false, &error), error.c_str());
+        write_bytes(generated / "a.bin", {0});
+        const ModResolution off_again = on.resolve("SLUS-TEST");
+        check(off_again.ok && off_again.fingerprint == baseline.fingerprint &&
+                  off_again.savestate_fingerprint == baseline.savestate_fingerprint,
+              "turned off after preparing, the folder leaves both fingerprints");
+
+        /* prepared_folder_wrong_path_refused */
+        check(on.set_feature_enabled("gen.mod", "gen", true, &error), error.c_str());
+        mode = 1;
+        calls = 0;
+        check(!on.prepare_resources("SLUS-TEST", {}, folder / "cache", &error) && calls == 1 &&
+                  error.find("preparer output for out is not its folder") != std::string::npos,
+              "an output outside the feature's folder is refused");
+        mode = 0;
+
+        /* folder_output_needs_contents_identity */
+        write_text(manifest, head_text + out_resource);
+        ModPackageManager by_path;
+        manager(by_path);
+        check(by_path.set_feature_enabled("gen.mod", "gen", true, &error), error.c_str());
+        calls = 0;
+        check(!by_path.prepare_resources("SLUS-TEST", {}, folder / "cache", &error) && calls == 1 &&
+                  seen.empty() &&
+                  error.find("preparer returned an undeclared or unverified output") != std::string::npos,
+              "a path-identity folder output is still refused");
+    }
+
     {
         const auto folder=root/"resource-overlays";
         const auto asset=folder/"local"/"derived.dat";

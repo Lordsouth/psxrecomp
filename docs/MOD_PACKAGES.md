@@ -1505,6 +1505,17 @@ Disabled features perform no preparation. Preparation also runs for implicit
 requirements and the committed netplay selection. Cache files and donor media
 remain user-owned and outside the bundled package directory.
 
+A preparer may fill a contents-identity folder of its own feature: a format-14
+`format = "directory"` resource with `identity = "contents"` and no `sha256`
+(typically `hidden = true`, `default_root = "mods"`). `ModPrepareContext::folders`
+names where each such folder of the feature resolves now (its selection, else
+its default, mods root applied), by resource id. The preparer writes its files
+there and returns that path; any other path is refused ("preparer output for
+<id> is not its folder"), and a path-identity folder is still refused as
+unverified. The binding becomes that path and `resolve()` hashes the folder like
+any contents resource. With the feature off the folder is not resolved, so
+whatever it holds never reaches the fingerprint or `savestate_fingerprint`.
+
 Register via `mod_register_media_preparer` in mod_packages.h. Ship any worker
 and its runtime dependencies with the title: players should only supply media.
 

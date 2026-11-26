@@ -4161,13 +4161,18 @@ bool ModPackageManager::prepare_resources(const std::string& game_id,
                     throw std::runtime_error(package->name + ": media preparer is not installed");
                 if (progress && !progress(-1.0f,"Preparing " + feature.name))
                     throw std::runtime_error("Preparation canceled.");
-                ModPrepareContext context{*package, feature.id, disc_path, cache_root, root_.parent_path(), {}, progress};
+                ModPrepareContext context{*package, feature.id, disc_path, cache_root, root_.parent_path(), {}, {}, progress};
                 for (const auto& r : package->resources) if (r.feature_id == feature.id && r.input_only) {
                     auto path = feature_resource_path(id, feature.id, r.id);
                     if (path.empty() && r.required)
                         throw std::runtime_error(package->name + ": select " + r.label);
                     context.inputs[r.id] = path;
                 }
+                for (const auto& r : package->resources)
+                    if (r.feature_id == feature.id && !r.input_only && r.content_identity) {
+                        auto path = feature_resource_path(id, feature.id, r.id);
+                        if (!path.empty()) context.folders[r.id] = path;
+                    }
                 std::map<std::string, fs::path> outputs;
                 std::string reason;
                 {
@@ -4180,8 +4185,16 @@ bool ModPackageManager::prepare_resources(const std::string& game_id,
                 }
                 for (const auto& [name, path] : outputs) {
                     const auto* resource = find_resource(*package, feature.id, name);
-                    if (!resource || resource->input_only || resource->sha256.empty())
+                    if (!resource || resource->input_only ||
+                        (resource->sha256.empty() && !resource->content_identity))
                         throw std::runtime_error("preparer returned an undeclared or unverified output");
+                    /* A contents-identity folder is verified by resolve(), which hashes it. */
+                    if (resource->content_identity) {
+                        const auto folder = context.folders.find(name);
+                        if (path.empty() || folder == context.folders.end() ||
+                            path.lexically_normal() != folder->second.lexically_normal())
+                            throw std::runtime_error("preparer output for " + name + " is not its folder");
+                    }
                     pending[id].features[feature.id].resources[name] = path.u8string();
                 }
                 for (const auto& r : package->resources)
