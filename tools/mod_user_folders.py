@@ -5,7 +5,8 @@ A format-14 folder resource with default_root = "mods" defaults to <exe>/mods/<d
 (a title's content packs folder, for one): the player's files, never build output. A build
 directory can hold one (a developer's test run left it behind), and the packagers copy
 <exe>/mods whole, so every such folder the staged catalog (mods/bundled) declares is
-removed from the stage, like state.toml and installed/. release_stage.py stage_mods (the
+removed from the stage, like state.toml and installed/, and so is a parent of a nested
+default (generated/<name>) that is left empty. release_stage.py stage_mods (the
 release packagers' mod catalog) calls drop_user_folders; package_setup_host.sh runs this
 script on its own copy.
 
@@ -57,6 +58,10 @@ def drop_user_folders(mods: str) -> list[str]:
         else:
             continue
         gone.append(rel)
+        parent = os.path.dirname(path)    # a nested default's parents, once empty, held only the player's folder
+        while parent != mods and not os.listdir(parent):
+            os.rmdir(parent)
+            parent = os.path.dirname(parent)
     return gone
 
 

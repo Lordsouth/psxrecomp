@@ -55,6 +55,24 @@ class UserFolders(unittest.TestCase):
             for rel in ("bundled/example.core/1.0.0/manifest.toml", "art/a.png", "texture-packs/t.png"):
                 self.assertTrue((mods / rel).exists(), rel)
 
+    def test_a_nested_default_leaves_no_empty_parent(self):
+        """A default below a subfolder (generated/gen): the folder goes, and so does its parent once nothing else is in
+        it; a parent holding something else stays."""
+        with tempfile.TemporaryDirectory() as tmp:
+            mods = self.stage(tmp)
+            p = mods / "bundled" / "example.core" / "1.0.0" / "manifest.toml"
+            p.write_text(MANIFEST.replace('default = "packs"', 'default = "generated/gen"'), encoding="utf-8")
+            (mods / "generated" / "gen").mkdir(parents=True)
+            (mods / "generated" / "gen" / "a.bin").write_text("x", encoding="utf-8")
+            self.assertEqual(mod_user_folders.main(["x", str(mods)]), 0)
+            self.assertFalse((mods / "generated").exists())
+            self.assertTrue((mods / "bundled").is_dir() and (mods / "art" / "a.png").exists())
+            (mods / "generated" / "gen").mkdir(parents=True)
+            (mods / "generated" / "keep.txt").write_text("x", encoding="utf-8")
+            self.assertEqual(mod_user_folders.main(["x", str(mods)]), 0)
+            self.assertFalse((mods / "generated" / "gen").exists())
+            self.assertTrue((mods / "generated" / "keep.txt").exists())
+
     def test_nothing_to_drop_is_fine(self):
         with tempfile.TemporaryDirectory() as tmp:
             mods = self.stage(tmp)
