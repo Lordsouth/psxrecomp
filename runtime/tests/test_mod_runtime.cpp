@@ -25,6 +25,7 @@
 #include <stdexcept>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <string>
@@ -580,12 +581,11 @@ static bool disc_serves(const fs::path& disc,
     return ok;
 }
 
-static void test_disc_delta() {
-    const fs::path root =
-        fs::temp_directory_path() / "psxrecomp-mod-runtime-delta-test";
-    std::error_code ec;
-    fs::remove_all(root, ec);
+struct DeltaImages {
+    std::vector<uint8_t> stock, target, patch;
+};
 
+static DeltaImages delta_images() {
     /* Four stock Mode2 Form1 sectors. The patched image changes sector 1 and
      * appends sectors 4 and 5, past the stock end. Every sector carries the
      * CD sync pattern: the reader detects raw geometry from sector 0's sync. */
@@ -636,6 +636,20 @@ static void test_disc_delta() {
     bps_le32(patch, crc32_compute(stock.data(), stock.size()));
     bps_le32(patch, crc32_compute(target.data(), target.size()));
     bps_le32(patch, crc32_compute(patch.data(), patch.size()));
+
+    return {stock, target, patch};
+}
+
+static void test_disc_delta() {
+    const fs::path root =
+        fs::temp_directory_path() / "psxrecomp-mod-runtime-delta-test";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+
+    const DeltaImages images = delta_images();
+    const std::vector<uint8_t>& stock = images.stock;
+    const std::vector<uint8_t>& target = images.target;
+    const std::vector<uint8_t>& patch = images.patch;
 
     const fs::path stock_path = root / "stock.bin";
     write_bytes(stock_path, stock);
@@ -741,6 +755,191 @@ static void test_disc_delta() {
               disc_serves(stock_path, stock),
           "disabling the delta must restore the stock image");
 
+    fs::remove_all(root, ec);
+}
+
+/* mod_runtime_open_patched_disc: the delta package installed and committed
+ * with its feature OFF, the session disc the stock image. */
+static fs::path patched_disc_setup(const char* name, const DeltaImages& images) {
+    const fs::path root = fs::temp_directory_path() / name;
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    write_bytes(root / "stock.bin", images.stock);
+    const fs::path package = root / "installed/delta.test/1.0.0";
+    write_bytes(package / "assets/remaster.bps", images.patch);
+    write_text(package / "manifest.toml",
+               delta_manifest(sha256_hex(images.stock), sha256_hex(images.target)));
+    write_delta_state(root, false, false);
+    std::string error;
+    check(commit_delta(root, root / "stock.bin", error), error.c_str());
+    return root;
+}
+
+static fs::path patched_disc_cache(const fs::path& root) {
+    std::error_code ec;
+    fs::path found;
+    for (const fs::directory_entry& entry : fs::directory_iterator(root / "cache", ec))
+        found = entry.path();
+    return found;
+}
+
+/* Every sector of `image` reads back exactly, and the one past it fails. */
+static bool reads_image(const std::function<bool(uint32_t, uint8_t*)>& read,
+                        const std::vector<uint8_t>& image) {
+    if (!read) return false;
+    std::array<uint8_t, 2352> raw{};
+    const uint32_t sectors = (uint32_t)(image.size() / 2352);
+    for (uint32_t lba = 0; lba < sectors; ++lba)
+        if (!read(lba, raw.data()) ||
+            std::memcmp(raw.data(), image.data() + (size_t)lba * 2352, 2352) != 0)
+            return false;
+    return !read(sectors, raw.data());
+}
+
+static void test_patched_disc_feature_off() {
+    const DeltaImages images = delta_images();
+    const fs::path root = patched_disc_setup("psxrecomp-patched-disc-off", images);
+    std::string error;
+    {
+        PSXRecompV4::ModPatchedDisc disc;
+        check(PSXRecompV4::mod_runtime_open_patched_disc(
+                  "delta.test", "remaster", root / "stock.bin", disc, &error),
+              ("patched_disc_feature_off: " + error).c_str());
+        check(disc.source_sha256 == sha256_hex(images.stock) &&
+                  disc.target_sha256 == sha256_hex(images.target),
+              "patched_disc_feature_off: the delta's hashes are reported");
+        check(disc.source_sectors == 4 && disc.target_sectors == 6,
+              "patched_disc_feature_off: sector counts cover the appended sectors");
+        check(reads_image(disc.read_target, images.target),
+              "patched_disc_feature_off: read_target serves the patched image");
+        check(reads_image(disc.read_source, images.stock),
+              "patched_disc_feature_off: read_source serves the stock image");
+    }
+    check(patched_disc_cache(root).extension() == ".sectors",
+          "patched_disc_feature_off: the delta cache is written");
+    check(mod_runtime_disc_sector_count(0) == 0 && disc_serves(root / "stock.bin", images.stock),
+          "patched_disc_feature_off: the session still serves the stock disc");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+static void test_patched_disc_cache_hit() {
+    const DeltaImages images = delta_images();
+    const fs::path root = patched_disc_setup("psxrecomp-patched-disc-hit", images);
+    std::string error;
+    {
+        PSXRecompV4::ModPatchedDisc disc;
+        check(PSXRecompV4::mod_runtime_open_patched_disc(
+                  "delta.test", "remaster", root / "stock.bin", disc, &error),
+              ("patched_disc_cache_hit: " + error).c_str());
+    }
+    const fs::path cache = patched_disc_cache(root);
+    const std::vector<uint8_t> cached = read_bytes(cache);
+    std::error_code ec;
+    fs::remove(root / "installed/delta.test/1.0.0/assets/remaster.bps", ec);
+    {
+        PSXRecompV4::ModPatchedDisc disc;
+        check(PSXRecompV4::mod_runtime_open_patched_disc(
+                  "delta.test", "remaster", root / "stock.bin", disc, &error),
+              ("patched_disc_cache_hit: without the .bps: " + error).c_str());
+        check(reads_image(disc.read_target, images.target),
+              "patched_disc_cache_hit: the cache serves the patched image");
+    }
+    check(!cached.empty() && read_bytes(cache) == cached,
+          "patched_disc_cache_hit: the cache is not rewritten");
+    fs::remove_all(root, ec);
+}
+
+static void test_patched_disc_wrong_source() {
+    const DeltaImages images = delta_images();
+    const fs::path root = patched_disc_setup("psxrecomp-patched-disc-wrong", images);
+    std::vector<uint8_t> other(images.stock);
+    other[5000] ^= 0xff;
+    write_bytes(root / "other.bin", other);
+    std::string error;
+    PSXRecompV4::ModPatchedDisc disc;
+    check(!PSXRecompV4::mod_runtime_open_patched_disc(
+              "delta.test", "remaster", root / "other.bin", disc, &error) &&
+              error.find("not the source") != std::string::npos &&
+              error.find(sha256_hex(other)) != std::string::npos,
+          "patched_disc_wrong_source: another disc is refused with its sha256");
+    check(!fs::exists(root / "cache"), "patched_disc_wrong_source: no cache is written");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+static void test_patched_disc_wrong_source_with_cache() {
+    const DeltaImages images = delta_images();
+    const fs::path root = patched_disc_setup("psxrecomp-patched-disc-wrong-cached", images);
+    std::string error;
+    {
+        PSXRecompV4::ModPatchedDisc disc;
+        check(PSXRecompV4::mod_runtime_open_patched_disc(
+                  "delta.test", "remaster", root / "stock.bin", disc, &error),
+              ("patched_disc_wrong_source_with_cache: " + error).c_str());
+    }
+    std::vector<uint8_t> other(images.stock);
+    other[5000] ^= 0xff;
+    write_bytes(root / "other.bin", other);
+    PSXRecompV4::ModPatchedDisc disc;
+    check(!PSXRecompV4::mod_runtime_open_patched_disc(
+              "delta.test", "remaster", root / "other.bin", disc, &error) &&
+              error.find("not the source") != std::string::npos,
+          "patched_disc_wrong_source_with_cache: a good cache does not admit another disc");
+    check(!disc.read_source && !disc.read_target,
+          "patched_disc_wrong_source_with_cache: no reader is returned");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+static void test_patched_disc_corrupt_cache_rebuilt() {
+    const DeltaImages images = delta_images();
+    const fs::path root = patched_disc_setup("psxrecomp-patched-disc-corrupt", images);
+    std::string error;
+    {
+        PSXRecompV4::ModPatchedDisc disc;
+        check(PSXRecompV4::mod_runtime_open_patched_disc(
+                  "delta.test", "remaster", root / "stock.bin", disc, &error),
+              ("patched_disc_corrupt_cache_rebuilt: " + error).c_str());
+    }
+    const fs::path cache = patched_disc_cache(root);
+    const std::vector<uint8_t> good = read_bytes(cache);
+    std::vector<uint8_t> damaged(good);
+    if (!damaged.empty()) {
+        damaged[damaged.size() / 2] ^= 0x40;
+        write_bytes(cache, damaged);
+    }
+    {
+        PSXRecompV4::ModPatchedDisc disc;
+        check(PSXRecompV4::mod_runtime_open_patched_disc(
+                  "delta.test", "remaster", root / "stock.bin", disc, &error),
+              ("patched_disc_corrupt_cache_rebuilt: rebuild: " + error).c_str());
+        check(reads_image(disc.read_target, images.target),
+              "patched_disc_corrupt_cache_rebuilt: the rebuilt delta serves the patched image");
+    }
+    check(!good.empty() && read_bytes(cache) == good,
+          "patched_disc_corrupt_cache_rebuilt: the cache is rewritten intact");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+static void test_patched_disc_unknown_package() {
+    const DeltaImages images = delta_images();
+    const fs::path root = patched_disc_setup("psxrecomp-patched-disc-unknown", images);
+    std::string error;
+    PSXRecompV4::ModPatchedDisc disc;
+    check(!PSXRecompV4::mod_runtime_open_patched_disc(
+              "no.such", "remaster", root / "stock.bin", disc, &error) &&
+              error.find("no.such") != std::string::npos &&
+              error.find("no installed package") != std::string::npos,
+          "patched_disc_unknown_package: an unknown package is named");
+    check(!PSXRecompV4::mod_runtime_open_patched_disc(
+              "delta.test", "collide", root / "stock.bin", disc, &error) &&
+              error.find("no disc delta") != std::string::npos,
+          "patched_disc_unknown_package: a feature without a delta is refused");
+    check(!disc.read_source && !disc.read_target && !fs::exists(root / "cache"),
+          "patched_disc_unknown_package: nothing is returned or written");
+    std::error_code ec;
     fs::remove_all(root, ec);
 }
 
@@ -3395,6 +3594,12 @@ id = "override.test"
 
     fs::remove_all(root, ec);
     test_disc_delta();
+    test_patched_disc_feature_off();
+    test_patched_disc_cache_hit();
+    test_patched_disc_wrong_source();
+    test_patched_disc_wrong_source_with_cache();
+    test_patched_disc_corrupt_cache_rebuilt();
+    test_patched_disc_unknown_package();
     test_disc_delta_writes();
     if (failures) return 1;
     std::cout << "mod runtime tests passed\n";

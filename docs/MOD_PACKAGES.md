@@ -805,8 +805,9 @@ BPS source check. `when` conditions on the
 owning feature's options work as for other operations. Only one disc delta may
 be active at a time.
 
-When the owning feature is disabled the delta has no effect and nothing is
-loaded. When it is enabled, resolution refuses the whole plan unless the
+When the owning feature is disabled the delta has no effect on the session and
+nothing is loaded (a host may still read the patched disc, below). When it is
+enabled, resolution refuses the whole plan unless the
 player's disc hashes to `source_sha256`. Before boot the runtime then:
 
 1. applies the BPS to the player's own image, verifying the patch, source,
@@ -823,6 +824,20 @@ The first application holds the stock and patched images in memory together
 (about 800 MB for a full CD); cache hits need only the derived sectors. The
 delta identity (`format`, both hashes, owner) participates in the plan
 fingerprint.
+
+Host code (a media preparer, for example a converter that reads the patched
+disc while its feature is off) opens an installed package's patched disc with
+`mod_runtime_open_patched_disc(package_id, feature_id, disc_path, out, &error)`
+(`mod_runtime.h`). It reads the package's own `[[disc_delta]]` for that feature
+whatever the feature's state, checks `disc_path` against `source_sha256` on
+every call (reusing the session disc's digest when `disc_path` is the committed
+disc), then takes the same verified cache, or applies the BPS, verifies
+`target_sha256` and writes the cache. `out` carries both hashes, both sector
+counts and two raw 2352-byte readers, `read_source` (the disc as it is) and
+`read_target` (cached sectors, else the source), callable from any thread and
+serialized. It fails, naming the cause, on an unknown package, a feature with
+no delta, a disc that is not the source (its sha256 shown), a patched image that
+is not the target, or a cache that cannot be written; `out` is then untouched.
 
 A delta-owned sector is one the delta changes or appends. A `disc_user` or
 `disc_raw` `[[patch]]` may write inside one only when its feature is the

@@ -46,6 +46,7 @@ extern "C" const char* host_launch_timing_stage_name(uint32_t stage) {
 #endif
 
 #include <algorithm>
+#include <memory>
 #include <array>
 #include <cctype>
 #include <cstdlib>
@@ -1311,7 +1312,7 @@ bool write_delta_cache(const std::filesystem::path& path,
     return true;
 }
 
-bool build_delta_sectors(const RuntimeMods& s,
+bool build_delta_sectors(const std::filesystem::path& disc_path,
                          const ModResolution::DiscDelta& delta,
                          DeltaSectors& out, std::string* error) {
     std::vector<uint8_t> patch;
@@ -1323,7 +1324,7 @@ bool build_delta_sectors(const RuntimeMods& s,
      * for a full CD) only while the first launch builds the cache; a
      * streaming applier is the upgrade if low-memory hosts matter. */
     PS1::ISOReader disc;
-    if (!disc.Open(resolve_disc_path(s.disc_path).mount.string())) {
+    if (!disc.Open(resolve_disc_path(disc_path).mount.string())) {
         if (error) *error = "cannot open the stock disc to apply its delta";
         return false;
     }
@@ -1385,7 +1386,7 @@ bool materialize_disc_delta(RuntimeMods& s, ModResolution& plan,
     if (!load_delta_cache(cached, delta, sectors)) {
         std::fprintf(stdout, "psxrecomp: applying disc delta for %s...\n",
                      owner.c_str());
-        if (!build_delta_sectors(s, delta, sectors, error)) {
+        if (!build_delta_sectors(s.disc_path, delta, sectors, error)) {
             if (error) *error = owner + ": " + *error;
             return false;
         }
@@ -3364,6 +3365,83 @@ const std::filesystem::path& mod_runtime_root() {
 
 const std::filesystem::path& mod_runtime_effective_disc_path() {
     return state().effective_disc_path;
+}
+
+/* Reads the package's own [[disc_delta]] declaration, never the plan, so the
+ * feature's state does not matter. The disc is checked against the source on
+ * every call, before the cache is even looked at: a good cache beside another
+ * disc would otherwise mix cached sectors with that disc's. */
+bool mod_runtime_open_patched_disc(const std::string& package_id, const std::string& feature_id,
+                                   const std::filesystem::path& disc_path, ModPatchedDisc& out,
+                                   std::string* error) {
+    const RuntimeMods& s = state();
+    const auto fail = [&](const std::string& why) {
+        if (error) *error = package_id + "/" + feature_id + ": " + why;
+        return false;
+    };
+    const ModPackage* package = s.manager.selected_package(package_id);
+    if (!package) return fail("no installed package " + package_id);
+    const auto declared = std::find_if(
+        package->disc_deltas.begin(), package->disc_deltas.end(),
+        [&](const ModDiscDelta& d) { return d.feature_id == feature_id; });
+    if (declared == package->disc_deltas.end()) return fail("no disc delta for this feature");
+    ModResolution::DiscDelta delta;
+    delta.format = declared->format;
+    delta.file = declared->file;
+    delta.source_sha256 = declared->source_sha256;
+    delta.target_sha256 = declared->target_sha256;
+    delta.package_id = package_id;
+    delta.feature_id = feature_id;
+
+    /* mod_runtime_commit and mod_runtime_prepare_resources measure the
+     * session disc before any preparer runs; hash only another disc. */
+    std::string digest, why;
+    if (disc_path == s.disc_path && !s.disc_sha256.empty()) digest = s.disc_sha256;
+    else if (!sha256_file(disc_path, digest, &why)) return fail(why);
+    if (digest != delta.source_sha256)
+        return fail(disc_path.string() + " is not the source of its disc delta (needs " +
+                    delta.source_sha256 + ", this disc is " +
+                    (digest.empty() ? std::string("unidentified") : digest) + ")");
+
+    struct Shared {
+        std::mutex lock;
+        PS1::ISOReader source;
+        DeltaSectors sectors;
+    };
+    auto shared = std::make_shared<Shared>();
+    if (!shared->source.Open(resolve_disc_path(disc_path).mount.string()))
+        return fail("cannot open " + disc_path.string());
+    const std::filesystem::path cached = disc_delta_cache_path(s, delta);
+    if (!load_delta_cache(cached, delta, shared->sectors) &&
+        (!build_delta_sectors(disc_path, delta, shared->sectors, &why) ||
+         !write_delta_cache(cached, delta, shared->sectors, &why)))
+        return fail(why);
+
+    const uint32_t source_sectors = shared->source.GetSectorCount();
+    out = {};
+    out.source_sha256 = delta.source_sha256;
+    out.target_sha256 = delta.target_sha256;
+    out.source_sectors = source_sectors;
+    /* Every sector past the stock end differs from it, so it is cached. */
+    out.target_sectors = shared->sectors.lbas.empty()
+        ? source_sectors : std::max(source_sectors, shared->sectors.lbas.back() + 1);
+    out.read_source = [shared](uint32_t lba, uint8_t* raw) {
+        std::lock_guard<std::mutex> hold(shared->lock);
+        return shared->source.ReadRawSector(lba, raw);
+    };
+    out.read_target = [shared, source_sectors](uint32_t lba, uint8_t* raw) {
+        std::lock_guard<std::mutex> hold(shared->lock);
+        const auto& lbas = shared->sectors.lbas;
+        const auto at = std::lower_bound(lbas.begin(), lbas.end(), lba);
+        if (at != lbas.end() && *at == lba) {
+            std::memcpy(raw, shared->sectors.bytes.data() +
+                                 (size_t)(at - lbas.begin()) * kRawSectorBytes,
+                        kRawSectorBytes);
+            return true;
+        }
+        return lba < source_sectors && shared->source.ReadRawSector(lba, raw);
+    };
+    return true;
 }
 
 #if defined(RECOMP_LAUNCHER)

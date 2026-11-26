@@ -4,6 +4,7 @@
 
 #ifdef __cplusplus
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 #include "mod_packages.h"
@@ -101,6 +102,19 @@ const std::filesystem::path& mod_runtime_effective_disc_path();
 bool mod_runtime_read_disc_file_sectors(const std::string& path, uint32_t max_bytes,
                                         std::vector<uint8_t>& padded, uint32_t& lba,
                                         uint32_t& size, std::string* error = nullptr);
+
+struct ModPatchedDisc {
+    std::string source_sha256, target_sha256;           /* from the package's [[disc_delta]], both verified */
+    uint32_t source_sectors = 0, target_sectors = 0;
+    std::function<bool(uint32_t lba, uint8_t* raw2352)> read_source, read_target;  /* any thread, serialized */
+};
+/* The patched disc of an installed package's [[disc_delta]] for feature_id, whether or not that feature is on:
+ * the verified delta cache (the same file materialize_disc_delta uses), else the BPS applied to disc_path and the
+ * cache written. False with *error naming the cause: no such package/feature/delta, the disc is not the
+ * source (sha256 shown), the patched image is not the target, the cache cannot be read or written. */
+bool mod_runtime_open_patched_disc(const std::string& package_id, const std::string& feature_id,
+                                   const std::filesystem::path& disc_path, ModPatchedDisc& out,
+                                   std::string* error = nullptr);
 
 #if defined(RECOMP_LAUNCHER)
 const ::RecompLauncherCModProvider* mod_runtime_launcher_provider();
