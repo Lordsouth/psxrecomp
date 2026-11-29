@@ -17538,7 +17538,7 @@ static int io_thread_main(void *arg)
         if (strstr(req, "\"ping\"")) {
             const char *pong = "{\"id\":0,\"ok\":true,\"pong\":true,\"io_thread\":true}\n";
             send_all_blocking(c, pong, strlen(pong));
-            sock_close(c);
+            psx_debug_socket_finish(c, 1000, io_is_running, NULL);
             continue;
         }
 
@@ -17565,7 +17565,7 @@ static int io_thread_main(void *arg)
              * check) once it finally finishes — handled in debug_server_poll. */
         }
         SDL_UnlockMutex(s_io_mutex);
-        sock_close(c);
+        psx_debug_socket_finish(c, 1000, io_is_running, NULL);   /* the client closes first: no TIME_WAIT here */
     }
     return 0;
 }

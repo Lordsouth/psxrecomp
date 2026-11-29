@@ -102,4 +102,27 @@ static inline int psx_debug_socket_recv_line(PsxDebugSocket client, char *buf,
     buf[cap - 1] = '\0';
     return cap - 1;
 }
+
+/* Close a client after its reply, letting the CLIENT close first: wait (up to max_ms, cancellable) for its FIN, then
+ * close. Whoever closes first keeps the connection's TIME_WAIT. With one connection per request the server closing
+ * first left thousands of TIME_WAIT entries keyed by client ports; the client's allocator does not know them, and
+ * once it wrapped (49152 again) a connect from a port still in the server's TIME_WAIT was silently dropped (WinError
+ * 10060). On the client's side the allocator skips its own TIME_WAIT ports. Never shutdown(SEND) here: that sends
+ * the server's FIN first. Returns 1 when the client closed first, 0 otherwise (timeout, error, cancelled). */
+static inline int psx_debug_socket_finish(PsxDebugSocket client, int max_ms, PsxDebugSocketRunning running,
+                                          void *ctx) {
+    int closed_first = 0, waited = 0;
+    char sink[256];
+    while (waited < max_ms && running(ctx)) {
+        int ready = psx_debug_socket_readable(client);   /* waits at most 200 ms */
+        if (ready < 0) break;
+        if (!ready) { waited += 200; continue; }
+        int n = recv(client, sink, sizeof sink, 0);
+        if (n < 0 && psx_debug_socket_retryable()) continue;
+        if (n == 0) closed_first = 1;
+        if (n <= 0) break;                                /* bytes after the reply are dropped, as before */
+    }
+    psx_debug_socket_close(client);
+    return closed_first;
+}
 #endif

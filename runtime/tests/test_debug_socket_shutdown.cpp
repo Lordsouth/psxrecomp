@@ -101,8 +101,37 @@ int main() {
     assert(std::string(pong) == "pong\n");
     psx_debug_socket_close(peer);
     psx_debug_socket_close(ls);
+    /* finish: the client closes first (so its side keeps TIME_WAIT); a client that holds on is bounded; a cancel
+     * returns at once. 0 = client reads and closes, 1 = client holds, 2 = cancelled while it holds. */
+    for (int mode = 0; mode < 3; ++mode) {
+        unsigned short fport;
+        auto fls = listener(&fport);
+        std::atomic<int> flive{1};
+        auto fpeer = connect_to(fport);
+        auto t0 = std::chrono::steady_clock::now();
+        auto fin = std::async(std::launch::async, [&] {
+            auto client = psx_debug_socket_accept(fls, running, &flive);
+            assert(send(client, "ok\n", 3, 0) == 3);
+            return psx_debug_socket_finish(client, 1000, running, &flive);
+        });
+        char got[4]{};
+        assert(recv(fpeer, got, 3, 0) == 3 && std::string(got) == "ok\n");
+        if (mode == 0) psx_debug_socket_close(fpeer);
+        if (mode == 2) { std::this_thread::sleep_for(300ms); flive = 0; }
+        assert(fin.wait_for(2500ms) == std::future_status::ready);
+        int first = fin.get();
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        if (mode == 0) assert(first == 1 && ms < 600);
+        if (mode == 1) assert(first == 0 && ms >= 900 && ms < 2000);
+        if (mode == 2) assert(first == 0 && ms < 900);
+        if (mode != 0) {
+            assert(recv(fpeer, got, 1, 0) == 0);   /* the server did close: the client sees its FIN */
+            psx_debug_socket_close(fpeer);
+        }
+        psx_debug_socket_close(fls);
+    }
 #ifdef _WIN32
     WSACleanup();
 #endif
-    puts("debug socket: idle/partial shutdown, delayed fragments, response and repeated initialization PASS");
+    puts("debug socket: idle/partial shutdown, delayed fragments, response, repeated initialization and client-first finish PASS");
 }
