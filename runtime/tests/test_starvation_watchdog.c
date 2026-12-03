@@ -61,6 +61,23 @@ int main(void) {
     CHECK(starvation_watchdog_stale(1, UINT64_MAX, TIMEOUT) == 1,
           "tiny heartbeat vs max clock fires");
 
+    /* 6. The checking thread itself stopped (Digimon World 2026-12-03: Modern
+     *    Standby froze the process; the first check after the wake saw a
+     *    4,023 s gap since the previous one). Re-arm, do not exit. */
+    const uint64_t SB_LAST = 100931285050ull, SB_NOW = 104954481564ull;
+    CHECK(starvation_watchdog_thread_was_stopped(SB_LAST, SB_NOW, TIMEOUT) == 1,
+          "a check 4,023 s after the previous one re-arms (system standby)");
+    CHECK(starvation_watchdog_thread_was_stopped(T, T + 1000, TIMEOUT) == 0,
+          "checks 1 ms apart (a running emu thread) do not re-arm");
+    CHECK(starvation_watchdog_thread_was_stopped(T, T + TIMEOUT, TIMEOUT) == 0,
+          "a gap exactly at the threshold does not re-arm");
+    CHECK(starvation_watchdog_thread_was_stopped(0, T, TIMEOUT) == 0,
+          "no previous check never re-arms");
+    CHECK(starvation_watchdog_thread_was_stopped(T + 5, T, TIMEOUT) == 0,
+          "a previous check newer than the clock never re-arms");
+    CHECK(starvation_watchdog_thread_was_stopped(T, T + 60 * 1000000ull, 0) == 0,
+          "timeout 0 never re-arms");
+
     if (failures) { printf("%d failure(s)\n", failures); return 1; }
     printf("all starvation watchdog checks passed\n");
     return 0;

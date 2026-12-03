@@ -118,6 +118,24 @@ static inline int starvation_watchdog_stale(uint64_t last, uint64_t now,
     return (now - last) > timeout;
 }
 
+/* The check runs on the emu thread every 64K guest cycles, far under a
+ * millisecond of host time. A gap past `timeout` since the PREVIOUS check
+ * means the emu thread itself did not run: the machine slept, the process was
+ * suspended, or a host call blocked and has now returned. That is not the
+ * guest running without heartbeats, and the thread is healthy again, so the
+ * caller re-arms instead of exiting. Digimon World 2026-12-03: Modern Standby
+ * froze a test run at 13:28:26; on the next wake (14:35:30) the first check saw
+ * 4,023 s on the QPC clock (which counts standby) and exited a game that had
+ * done nothing wrong. Real starvation keeps the checks coming, so it still
+ * fires. `prev_check == 0` means no check yet. Returns 1 to re-arm. */
+static inline int starvation_watchdog_thread_was_stopped(uint64_t prev_check,
+                                                         uint64_t now,
+                                                         uint64_t timeout) {
+    if (prev_check == 0 || timeout == 0) return 0;
+    if (now <= prev_check) return 0;
+    return (now - prev_check) > timeout;
+}
+
 /* Manual dump-to-file (for testing / TCP probe). Filename can be NULL. */
 void starvation_ring_dump(const char *path);
 

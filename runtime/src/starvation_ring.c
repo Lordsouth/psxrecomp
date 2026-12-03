@@ -53,6 +53,7 @@ static uint64_t        s_seq = 0;
  * cross-thread store/load is single-copy atomic on every target. */
 static _Atomic uint64_t s_last_heartbeat_us = 0;
 static int             s_dump_done = 0;
+static uint64_t        s_prev_check_us = 0;   /* emu thread only */
 
 static uint64_t heartbeat_load(void) {
     return atomic_load_explicit(&s_last_heartbeat_us, memory_order_relaxed);
@@ -87,6 +88,7 @@ void starvation_ring_reset(void) {
     memset(s_ring, 0, sizeof(s_ring));
     s_seq = 0;
     atomic_store_explicit(&s_last_heartbeat_us, 0, memory_order_relaxed);
+    s_prev_check_us = 0;
     s_dump_done = 0;
 }
 
@@ -263,6 +265,14 @@ void starvation_watchdog_check(void) {
     uint64_t timeout = starvation_timeout_us();
     if (timeout == 0) return;              /* watchdog disabled (renderer bring-up) */
     uint64_t now = host_us_now();
+    uint64_t prev = s_prev_check_us;
+    s_prev_check_us = now;
+    if (starvation_watchdog_thread_was_stopped(prev, now, timeout)) {
+        /* This thread was stopped (sleep, suspension, a returned host
+         * block), not starving the guest: re-arm. */
+        starvation_watchdog_heartbeat();
+        return;
+    }
     if (starvation_watchdog_stale(last, now, timeout)) {
         starvation_ring_dump(NULL);
         /* Abort cleanly so the dump file is preserved and the user knows
