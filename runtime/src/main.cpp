@@ -1872,7 +1872,8 @@ static void reset_mod_owned_presentation(void) {
     live.auto_skip_fmv = g_auto_skip_fmv;
     live.guest_frame_period_ms = g_guest_frame_period_ms;
     live.frame_period_ms = g_frame_period_ms;
-    /* psx_mod_set_frame_interpolation / _native_vblank_rate force vsync off;
+    /* _native_vblank_rate forces vsync off (interpolation keeps the player's
+     * choice since 2026-12-06, but the baseline still restores it);
      * _auto_skip_fmv changes guest-visible FMV timing. */
     const int first = psx_mod_session_baseline_apply(
         &g_mod_owned_baseline, &live, g_mod_native_vblank_rate ? 1 : 0);
@@ -1987,10 +1988,12 @@ extern "C" int psx_mod_set_frame_interpolation(
      * Interpolation is a presentation feature of the OpenGL renderer. Mods are
      * activated before the game window and renderer are created, so selecting
      * it here is deterministic and does not require a live backend switch.
+     * The player's vsync choice stands: the presenter owns the cadence, and a
+     * synchronized swap only places each present on a refresh, so it does not
+     * tear (present_effective_swap_interval). Forcing vsync off here made
+     * every interpolated present tear on a fixed-refresh panel.
      */
     g_video_renderer = 1;
-    g_video_vsync = 0;
-    mod_runtime_note_vsync_forced_off();   /* the launcher's VSync row */
     g_frame_interpolation = 1;
     g_frame_interpolation_fps =
         frames_per_second ? (int)frames_per_second : 0;
@@ -3943,11 +3946,19 @@ extern "C" int psx_present_vsync_owns_cadence(void) {
 
 static int present_effective_swap_interval(void) {
     const int blocked = g_netplay_vsync_forced_off || psx_netplay_active() ||
-        g_frame_interpolation || g_present_vsync_disabled ||
-        host_driver_vsync_unreliable();
-    return psx_present_sync_interval(g_video_vsync, blocked,
-        g_frame_period_ms > 0.0 ? 1000.0 / g_frame_period_ms : 0.0,
-        g_host_refresh_hz);
+        g_present_vsync_disabled || host_driver_vsync_unreliable();
+    /* Interpolation swaps at its own present rate (a fixed rate, or the
+     * panel's); the guest clock stays with its scheduler either way. A panel
+     * slower than that rate would cap it, so those swaps stay immediate.
+     * Not adaptive (-1): WGL/GLX_EXT_swap_control_tear lets a swap tear when
+     * more than |interval| refreshes passed since the last one, which at 60
+     * presents/s on a faster panel is every swap. */
+    const double rate = !g_frame_interpolation
+        ? (g_frame_period_ms > 0.0 ? 1000.0 / g_frame_period_ms : 0.0)
+        : g_frame_interpolation_fps > 0 ? (double)g_frame_interpolation_fps
+                                        : g_host_refresh_hz;
+    return psx_present_sync_interval(g_video_vsync, blocked, rate,
+                                     g_host_refresh_hz);
 }
 
 extern "C" void psx_display_timing_json(char *out, int cap) {
@@ -4021,8 +4032,7 @@ static void log_present_cadence(void) {
                     "wall-clock cap %.4f ms/frame)\n",
                     g_host_refresh_hz, g_frame_period_ms);
     } else if (g_frame_period_ms > 0.0) {
-        if (g_video_vsync != 0 && !g_frame_interpolation &&
-            !g_netplay_vsync_forced_off) {
+        if (g_video_vsync != 0 && !g_netplay_vsync_forced_off) {
             if (host_driver_vsync_unreliable()) {
                 std::printf("psxrecomp: present cadence: wall-clock pacer "
                             "(%.4f ms/frame); driver vsync off (%s)\n",
