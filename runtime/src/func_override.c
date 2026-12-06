@@ -27,7 +27,8 @@ extern uint32_t psx_peek_word_untraced(uint32_t addr);
 
 /* Set by us, read at the top of every psx_dispatch_impl (emitted by
  * recompiler/src/full_function_emitter.cpp) and at the interpreter's
- * JAL/JALR call-resolution tiers (dirty_ram_interp.c). NULL until install,
+ * JAL/JALR call-resolution tiers and on a compiled callee's published pc
+ * (interp_resume_override, dirty_ram_interp.c). NULL until install,
  * so a build with no overrides dispatches exactly as before. */
 int (*g_psx_func_override_hook)(CPUState *cpu, uint32_t phys) = NULL;
 

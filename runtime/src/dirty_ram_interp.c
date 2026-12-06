@@ -1426,6 +1426,29 @@ int dirty_ram_xprobe_json(char *out, int cap) {
     return n;
 }
 
+/* Function-override tier for a pc a compiled (or overlay-native) callee
+ * PUBLISHED: entered from an interpreted jal/jalr, the callee ran once and
+ * returned with cpu->pc = the target of its own CPS call (or tail transfer).
+ * psx_dispatch_impl consults the hook on every iteration, so a compiled caller
+ * reaches an override there; the interpreter instead takes the published pc as
+ * a plain transfer (local dirty flow interprets it or enters it compiled
+ * directly), which skipped the tier: an interpreted caller -> compiled
+ * setTrigger -> its jal getTriggerOffset never reached an override on
+ * getTriggerOffset. Consult it here exactly as psx_dispatch_impl does:
+ * handled => the override completed against guest state and the guest resumes
+ * at $ra (the callee's own continuation, linked by its jal). One shared check
+ * for the four *_EC_PC / *_OV_PC paths. */
+static void interp_resume_override(CPUState *cpu) {
+    extern int (*g_psx_func_override_hook)(CPUState *cpu, uint32_t phys);
+    const uint32_t target = cpu->pc;
+    if (!g_psx_func_override_hook || target == 0 || g_psx_call_bail) return;
+    cpu->pc = 0;
+    if (g_psx_func_override_hook(cpu, target & 0x1FFFFFFFu))
+        cpu->pc = cpu->gpr[31];
+    else
+        cpu->pc = target;
+}
+
 /* Enter compiled code from the interpreter for a guest control transfer. Returns
  * like psx_dispatch_game_compiled (1 = handled, OR a stack-watermark bail was
  * surfaced; 0 = not a compiled target — caller falls through to overlay/dirty/
@@ -1833,7 +1856,7 @@ static int exec_one_fetched_inner(CPUState *cpu, uint32_t pc, uint32_t insn,
             cpu->pc = 0;
             if (interp_enter_compiled(cpu, target)) {
                 if (g_psx_call_bail) CRET(CRES_EC_BAIL, 1);  /* wild unwind: cpu->pc = true target */
-                if (cpu->pc != 0) CRET(CRES_EC_PC, 1);
+                if (cpu->pc != 0) { interp_resume_override(cpu); CRET(CRES_EC_PC, 1); }
                 if (rd == 0 || rd == 31) {
                     if (psx_call_contract(cpu, return_pc, site_sp)) CRET(CRES_EC_CONTRACT, 1);
                 }
@@ -1851,7 +1874,7 @@ static int exec_one_fetched_inner(CPUState *cpu, uint32_t pc, uint32_t insn,
                 cpu->pc = 0;
                 if (overlay_loader_call_native(cpu, target)) {
                     if (g_psx_call_bail) CRET(CRES_OV_BAIL, 1);
-                    if (cpu->pc != 0) CRET(CRES_OV_PC, 1);
+                    if (cpu->pc != 0) { interp_resume_override(cpu); CRET(CRES_OV_PC, 1); }
                     if (rd == 0 || rd == 31) {
                         if (psx_call_contract(cpu, return_pc, site_sp)) CRET(CRES_OV_CONTRACT, 1);
                     }
@@ -2095,7 +2118,7 @@ static int exec_one_fetched_inner(CPUState *cpu, uint32_t pc, uint32_t insn,
         cpu->pc = 0;
         if (interp_enter_compiled(cpu, target)) {
             if (g_psx_call_bail) { XRES(XRES_EC_BAIL); return 1; }  /* wild unwind: cpu->pc = true target */
-            if (cpu->pc != 0)    { XRES(XRES_EC_PC); return 1; }
+            if (cpu->pc != 0)    { interp_resume_override(cpu); XRES(XRES_EC_PC); return 1; }
             if (psx_call_contract(cpu, return_pc, site_sp)) { XRES(XRES_EC_CONTRACT); return 1; }
             XRES(XRES_EC_RET);
             return dirty_ram_finish_call_return(cpu, return_pc, next_pc_out);
@@ -2112,7 +2135,7 @@ static int exec_one_fetched_inner(CPUState *cpu, uint32_t pc, uint32_t insn,
             cpu->pc = 0;
             if (overlay_loader_call_native(cpu, target)) {
                 if (g_psx_call_bail) { XRES(XRES_OV_BAIL); return 1; }
-                if (cpu->pc != 0)    { XRES(XRES_OV_PC); return 1; }
+                if (cpu->pc != 0)    { interp_resume_override(cpu); XRES(XRES_OV_PC); return 1; }
                 if (psx_call_contract(cpu, return_pc, site_sp)) { XRES(XRES_OV_CONTRACT); return 1; }
                 XRES(XRES_OV_RET);
                 return dirty_ram_finish_call_return(cpu, return_pc, next_pc_out);
