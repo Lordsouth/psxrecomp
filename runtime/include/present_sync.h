@@ -6,8 +6,11 @@
  * stock frames without becoming the guest's clock. A slower/unknown panel
  * cannot block every guest frame without slowing emulation.
  *
- * blocked covers interpolation's own scheduler, netplay, driver recovery,
- * and hosts whose swap blocking is unreliable. Mode 2 is the existing VRR
+ * guest_hz is the rate the swaps run at: the guest's VBlank rate, or a frame
+ * interpolation schedule's present rate (its scheduler keeps the guest clock,
+ * so syncing its presents to a panel at least that fast only stops tearing).
+ * blocked covers netplay, driver recovery, and hosts whose swap blocking is
+ * unreliable. Mode 2 is the existing VRR
  * frame-generation mode, which uses immediate swaps. */
 static inline int psx_present_sync_interval(int requested, int blocked,
                                            double guest_hz, double host_hz) {

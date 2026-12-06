@@ -274,9 +274,10 @@ Quick Mods"); that choice is saved under `[quick_mods]` in `mods/state.toml`
 and overrides the manifest. Quick membership is presentation only: it never
 changes activation, preparation or the execution fingerprint.
 
-A feature whose plugin presents with driver vsync off -- frame interpolation
-(`psx_mod_set_frame_interpolation`), native VBlank pacing above the panel rate
-or uncapped (`psx_mod_set_native_vblank_rate`) -- declares it (format 11):
+A feature whose plugin presents with driver vsync off -- native VBlank pacing
+above the panel rate or uncapped (`psx_mod_set_native_vblank_rate`) --
+declares it (format 11). Frame interpolation keeps the player's choice since
+2026-12-06 (docs/FRAME_RATE.md) and does not declare it:
 
 ```toml
 [[feature]]
@@ -628,7 +629,7 @@ defensive, for the state listed here.
 | Host enhancement requests (CRT Filter, Image Filtering, Enhanced Audio, Rewind, Internal Resolution) | the builtin activations (`psx_host_enh_request_*`) | none | every session |
 | Frame period, if native VBlank pacing was on | `psx_mod_set_native_vblank_rate` | first-session value | later sessions |
 | Frame interpolation and its rate | `psx_mod_set_frame_interpolation` | first-session value | later sessions |
-| Vsync forced off | `psx_mod_set_frame_interpolation`, `psx_mod_set_native_vblank_rate` | first-session value | later sessions |
+| Vsync forced off | `psx_mod_set_native_vblank_rate` | first-session value | later sessions |
 | Automatic FMV skipping | `psx_mod_set_auto_skip_fmv` | first-session value | later sessions |
 | 8 MiB main RAM request | `psx_mod_set_main_ram_8mb` | retail 2 MiB | later sessions |
 | Texture-bank resolver and batching | `psx_mod_set_texture_bank_resolver`, `psx_mod_set_texture_bank_batching` | NULL, off | later sessions |

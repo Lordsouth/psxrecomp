@@ -17,17 +17,21 @@ psx_mod_set_frame_interpolation_blend(PSX_MOD_FRAME_INTERPOLATION_LINEAR);
 psx_mod_set_frame_interpolation(120);   /* 0 = follow the display refresh */
 ```
 
-`psx_mod_set_frame_interpolation` accepts 0 or 60..1000, selects the OpenGL
-renderer and turns vsync off (the presenter paces itself with a sleep+spin
-schedule on the emulation thread). Blend and source are reset to their
+`psx_mod_set_frame_interpolation` accepts 0 or 60..1000 and selects the OpenGL
+renderer. The presenter paces itself with a sleep+spin schedule on the
+emulation thread and keeps the player's VSync choice: with VSync on, each
+present is a synchronized swap (`present_effective_swap_interval`), so it
+lands on a refresh and does not tear. Adaptive swaps (-1) would not do:
+`swap_control_tear` lets a swap tear when more than one refresh passed since
+the last, which at 60 presents/s on a faster panel is every swap. A panel slower than the present rate (120 fps on a 60 Hz
+panel) would cap it, so those swaps stay immediate (`psx_present_sync_interval`). Blend and source are reset to their
 defaults at every session start (first boot and the lobby rematch), so a
 netplay session or a later offline one never inherits them.
 
-Because the presenter owns vsync while it runs, the mod's manifest declares
-`vsync = "off"` on the feature (format 11, docs/MOD_PACKAGES.md): the
-launcher then shows its VSync row overridden by that feature instead of a
-choice that would not apply. A feature that does not declare it is named on
-stdout the first time its activation forces vsync off.
+Until 2026-12-06 activation forced vsync off and interpolating mods declared
+`vsync = "off"` (format 11, docs/MOD_PACKAGES.md). Every interpolated present
+then tore on a fixed-refresh panel in fullscreen; a player reported it on the
+Digimon port. Interpolating features no longer declare it.
 
 The presenter uses the high-resolution host timer for microsecond waits,
 leaving only a short final spin for scheduling jitter. Whole-millisecond
@@ -72,7 +76,8 @@ FLIP mode shows about 30 captures and 30 duplicates per second.
 - OpenGL only; a command-line `--renderer` override after activation drops
   it. Netplay sessions run without mods, so without interpolation.
 - FMV (MDEC / 24-bit) frames suspend it, as does rewind.
-- Vsync is off: on a fixed-refresh panel pick the display refresh rate.
+- A rate above the panel's refresh presents with immediate swaps and tears;
+  on a fixed-refresh panel pick the display refresh rate.
 
 Tests: `frame_interpolation_schedule_test` (runtime ctest) covers the phase
 windows, the flip tracker, the new-frame decision and output counts per rate
