@@ -1443,9 +1443,11 @@ static void interp_resume_override(CPUState *cpu) {
     const uint32_t target = cpu->pc;
     if (!g_psx_func_override_hook || target == 0 || g_psx_call_bail) return;
     cpu->pc = 0;
-    if (g_psx_func_override_hook(cpu, target & 0x1FFFFFFFu))
-        cpu->pc = cpu->gpr[31];
-    else
+    /* As the JAL tier: a bail or a pc the override set stands. A published jalr rd != 31 resumes at gpr[31], as
+     * psx_dispatch_impl does. */
+    if (g_psx_func_override_hook(cpu, target & 0x1FFFFFFFu)) {
+        if (!g_psx_call_bail && cpu->pc == 0) cpu->pc = cpu->gpr[31];
+    } else
         cpu->pc = target;
 }
 
