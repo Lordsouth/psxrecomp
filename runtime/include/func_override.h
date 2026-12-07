@@ -25,7 +25,12 @@
  * DIRTY RAM alike. The interpreter's JAL/JALR call-resolution tiers consult
  * it on the SAME terms — before enter-compiled, before overlay-native and
  * before the local pc-chain (the reserved CRES_OVERRIDE slot) — so no call
- * the interpreter resolves itself can bypass an override. Ordering there is
+ * the interpreter resolves itself can bypass an override. That includes the
+ * pc a compiled or overlay-native callee PUBLISHES when it returns to the
+ * interpreter (its own CPS jal, or a tail transfer): interp_resume_override
+ * consults the hook on it on psx_dispatch_impl's terms (handled => resume at
+ * $ra), so an interpreted caller -> compiled function -> its call into an
+ * override reaches the override exactly as an all-compiled chain does. Ordering there is
  * not cosmetic: interp_enter_compiled calls psx_dispatch_game_compiled ->
  * entry->fn(cpu) directly and never re-enters psx_dispatch_impl, so a hook
  * placed after it is unreachable for any override on a statically-compiled
