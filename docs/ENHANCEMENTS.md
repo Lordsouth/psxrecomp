@@ -1354,7 +1354,8 @@ row left too: the device opens at the runtime's built-in 44.1 kHz (old
 `[audio] frequency` keys are ignored); Volume stays. Graphics presets
 (`[quality.*]`, hardware detection, Re-detect) were removed outright. A mod
 that presents with vsync off declares `[[feature]] vsync = "off"` and the
-launcher shows its VSync row overridden.
+launcher shows its VSync row overridden (frame interpolation no longer forces
+vsync off since 2026-12-06, docs/FRAME_RATE.md).
 
 ## IR1 — Internal resolution presets (Native … 8K) and the GL scale ceiling (2026-09-26)
 

@@ -28,6 +28,12 @@ int main(void) {
     check(1, 0, 120, 60, 0);
     check(1, 0, 59.94, 0, 0); /* unknown display */
     check(1, 0, 0, 144, 0); /* uncapped guest */
-    puts(failures ? "present sync FAILED" : "present sync passed (42 cases)");
+    /* Frame interpolation passes its present rate. */
+    check(1, 0, 60, 60, 1);       /* 60 presents on a 60 Hz panel: synced */
+    check(1, 0, 60, 59.94, 1);    /* a 59.94 Hz panel */
+    check(1, 0, 60, 165, 1);      /* below the panel: synced, no tearing */
+    check(1, 0, 165, 165, 1);     /* "match display" */
+    check(1, 0, 120, 60, 0);      /* above the panel: immediate, not capped */
+    puts(failures ? "present sync FAILED" : "present sync passed (47 cases)");
     return failures ? 1 : 0;
 }
