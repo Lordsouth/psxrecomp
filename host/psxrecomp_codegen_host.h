@@ -46,6 +46,11 @@ void psxrecomp_codegen_host_apply(RecompLauncherCGameInfo* gi,
 int psxrecomp_codegen_host_sources_missing(
     const PsxrecompCodegenHostConfig* cfg);
 
+/* 1 when build-<dir>/<exe> exists but was built from another release: the
+ * project's VERSION differs from the psxrecomp_source_version-<target>.txt that
+ * runtime.cmake writes after a successful link, or that record is missing.
+ * 0 with no build yet or no VERSION. Such a build is not forwarded to. */
+int psxrecomp_codegen_host_build_stale(const PsxrecompCodegenHostConfig* cfg);
 void psxrecomp_codegen_host_relaunch_or_exit(const char* disc_path);
 
 /* Setup-host only (no PSX_HAS_GAME_DISPATCH): if generated/ is present and

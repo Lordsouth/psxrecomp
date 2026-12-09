@@ -1846,6 +1846,23 @@ function(psxrecomp_add_runtime_target target)
     file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/psxrecomp_exe_name-${target}.txt"
          CONTENT "$<TARGET_FILE_BASE_NAME:${target}>\n")
 
+    # Record the project VERSION this binary was linked from. The setup host
+    # hands off only to a build whose record matches the project's VERSION
+    # (psxrecomp_codegen_host_build_stale): a release unpacked over an older
+    # install would otherwise keep launching the older build. POST_BUILD writes
+    # it only after a successful link; LINK_DEPENDS relinks when VERSION changes.
+    # (psx_game_version.txt is not this: it holds PSXRT_GAME_VERSION, "dev"
+    # unless set, and is generated before the link, so a failed build would
+    # still claim the new version.)
+    if(EXISTS "${CMAKE_SOURCE_DIR}/VERSION")
+        set_property(TARGET ${target} APPEND PROPERTY
+                     LINK_DEPENDS "${CMAKE_SOURCE_DIR}/VERSION")
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_SOURCE_DIR}/VERSION"
+                    "${CMAKE_BINARY_DIR}/psxrecomp_source_version-${target}.txt"
+            VERBATIM)
+    endif()
+
     # ---- Windows / desktop app icon ---------------------------------------
     # Prefer an explicit APP_ICON, then the game-repo copy under assets/, then
     # the framework default shipped in psxrecomp/assets (Retro-themed pad).

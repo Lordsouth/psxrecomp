@@ -1248,6 +1248,28 @@ int psxrecomp_codegen_host_sources_missing(
     return bios_backends_missing();
 }
 
+int psxrecomp_codegen_host_build_stale(const PsxrecompCodegenHostConfig* cfg) {
+    char path[1200], want[128], have[128], name[300];
+    if (!cfg || !cfg->cmake_target || !cfg->exe_basename)
+        return 0;
+    g_cfg = cfg;
+    snprintf(g_exe_basename, sizeof(g_exe_basename), "%s", cfg->exe_basename);
+    if (!g_project_root[0] &&
+        !discover_project_root(g_project_root, sizeof(g_project_root)))
+        return 0;
+    if (!resolve_build_paths() || !path_is_file(g_exe_path))
+        return 0;   /* no build yet: first-run setup, not a stale build */
+    if (!join_path(path, sizeof(path), g_project_root, "VERSION") ||
+        !read_first_line(path, want, sizeof(want)))
+        return 0;   /* an unversioned project keeps the plain hand-off */
+    snprintf(name, sizeof(name), "psxrecomp_source_version-%s.txt",
+             cfg->cmake_target);
+    if (!join_path(path, sizeof(path), g_build_dir, name) ||
+        !read_first_line(path, have, sizeof(have)))
+        return 1;   /* built before runtime.cmake recorded the version */
+    return strcmp(want, have) != 0;
+}
+
 static int read_line_file(const char* path, char* out, size_t cap) {
     FILE* f = fopen(path, "r");
     if (!f) return 0;
@@ -4589,6 +4611,8 @@ static void host_selfcheck_or_return(const PsxrecompCodegenHostConfig* cfg,
     printf(",\n  \"game_dispatch_present\": %s", game_ok ? "true" : "false");
     printf(",\n  \"bios_backends_present\": %s", bios_ok ? "true" : "false");
     printf(",\n  \"sources_missing\": %s", missing ? "true" : "false");
+    printf(",\n  \"build_stale\": %s",
+           psxrecomp_codegen_host_build_stale(cfg) ? "true" : "false");
     /* Wave-5 F4: overlay_cache is the switch that makes the runtime initialise the
      * overlay loader at all; without it every streamed overlay is interpreted. CI
      * asserts this field so a title cannot ship silently without it again. */
@@ -4677,6 +4701,10 @@ void psxrecomp_codegen_host_forward_if_built(
     if (!resolve_build_paths())
         return;
     if (!g_exe_path[0] || !path_is_file(g_exe_path))
+        return;
+    /* Built by an older release (a new zip unpacked over an old install):
+     * stay on the setup host, which offers Generate & rebuild in place. */
+    if (psxrecomp_codegen_host_build_stale(cfg))
         return;
     if (!host_self_exe_path(self, sizeof(self)))
         return;
@@ -4969,7 +4997,17 @@ void psxrecomp_codegen_host_apply(RecompLauncherCGameInfo* gi,
     gi->persist_setup = host_persist_setup;
     gi->persist_setup_ctx = NULL;
 
-    if (psxrecomp_codegen_host_sources_missing(cfg) || force_setup) {
+    if (psxrecomp_codegen_host_build_stale(cfg)) {
+        /* The built game is from an older release: rebuild it in place. The
+         * build directory is reused, so what lives beside the exe (memory
+         * cards, settings) stays. */
+        gi->needs_setup = 1;
+        gi->prepare_required_before_continue = 1;
+        gi->prepare_disc_note =
+            "This folder holds a game built by an earlier version. Generate & "
+            "rebuild once to update it; your memory cards and settings stay "
+            "where they are.";
+    } else if (psxrecomp_codegen_host_sources_missing(cfg) || force_setup) {
         gi->needs_setup = 1;
         gi->prepare_required_before_continue = 1;
         if (!force_setup) {
