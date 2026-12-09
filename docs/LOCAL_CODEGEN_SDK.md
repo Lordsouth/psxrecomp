@@ -29,6 +29,14 @@ lives under `build-release/`. Reopening the zip-root exe **forwards** to that
 product binary (`psxrecomp_codegen_host_forward_if_built`). Opt out with
 `PSXRECOMP_NO_FORWARD=1` or the title’s `*_FORCE_SETUP=1`.
 
+It forwards only to a product built from the project's current `VERSION`. Each
+build copies `VERSION` to `psxrecomp_source_version-<target>.txt` beside the
+product exe (`runtime/runtime.cmake`); when that record is missing or differs, the
+setup exe keeps the wizard open at Generate & rebuild instead
+(`psxrecomp_codegen_host_build_stale`), so a release extracted over an older one
+rebuilds in place rather than starting the old game. A project without a
+`VERSION` file forwards as before.
+
 | Piece | Role |
 |-------|------|
 | Setup exe (zip root) | First-run wizard; after rebuild, forwards to `build-release/` |
